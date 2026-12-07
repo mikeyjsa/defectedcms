@@ -12,7 +12,7 @@
 {% if e.image %}<label class="checkbox"><input type="checkbox" name="remove_image"> Remove current image</label>{% endif %}
 {% endmacro %}
 {% macro list_events(events, upcoming=false) %}<div class="scroll"><table><thead><tr><th>Event</th><th>Date</th><th>Status</th><th>{{ 'Projected profit' if upcoming else 'Recorded profit' }}</th></tr></thead><tbody>{% for item in events %}{% set x=totals(item) %}<tr><td><a class="event-link" href="{{ url_for('event_page',eid=item.id) }}">{{ item.name }}</a><small>{{ item.type }} · {{ item.organizer }}</small></td><td>{{ item.start|day }}</td><td><span class="badge {{ item.status|lower|replace(' ','-') }}">{{ item.status }}</span></td><td>{{ (x.projected if x.planned else none)|money if upcoming else x.profit|money }}</td></tr>{% else %}<tr><td colspan="4" class="empty">No events to show.</td></tr>{% endfor %}</tbody></table></div>{% endmacro %}
-{% macro entry_form(kind,row={},prediction={}) %}<form method="post" enctype="multipart/form-data" class="entry-form">{{ hidden('inventory') }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="id" value="{{ row.id }}">
+{% macro entry_form(kind,row={},prediction={}) %}<form method="post" enctype="multipart/form-data" class="entry-form" action="{{ url_for('event_page',eid=e.id,tab=tab) }}">{{ hidden('inventory') }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="id" value="{{ row.id }}">
 <div class="fields">
 {% if kind.endswith('expense') %}
 {{ select('category','Expense category',categories,row.category or prediction.category) }}
@@ -28,7 +28,7 @@
 {{ input('payee','Supplier or payee',row.payee or prediction.payee) }}
 {% else %}
 {{ input('name','Description',row.name or prediction.name,required=true) }}
-{{ input('amount','Amount (ZAR)',row.amount / 100 if row.amount is defined else '', 'number',true) }}
+<label>Amount (ZAR)<input name="amount" type="text" inputmode="decimal" maxlength="24" value="{{ '%.2f'|format(row.amount / 100) if row.amount is defined else '' }}" required></label>
 {% endif %}
 {% if kind=='income' %}{{ select('method','Payment method',methods,row.method) }}{{ input('reference','Reference (required for EFT and Yoco)',row.reference) }}{% endif %}
 {% if not kind.startswith('forecast') %}
@@ -100,6 +100,7 @@
 {% if editable %}<section class="panel pad"><h2>Event actions</h2><details><summary>Clone event</summary><form method="post">{{ hidden('clone') }}{{ input('date','New start date',today,'date',true) }}<label class="checkbox"><input type="checkbox" name="budget" checked> Copy budget</label><button>Clone as draft</button></form></details>
 {% if e.status=='Completed' %}<form method="post">{{ hidden('close') }}<button>{{ 'Reopen finances' if e.closed else 'Mark finances closed' }}</button></form>{% endif %}</section>{% endif %}
 {% elif tab in ('budget','expense','income') %}
+{% for category,message in get_flashed_messages(with_categories=true) %}<p class="payment-feedback {{ category }}" role="{{ 'alert' if category=='error' else 'status' }}">{{ message }}</p>{% endfor %}
 {% set kinds=['forecast_income','forecast_expense'] if tab=='budget' else (['forecast_expense'] if tab=='expense' else ['forecast_income','income']) %}
 {% if tab=='budget' %}<div class="metrics">{% for key,label in [('forecast_income','Expected income'),('forecast_expense','Budgeted expenses'),('projected','Projected profit')] %}<article><p>{{ label }}</p><strong>{{ (t[key] if key!='projected' or t.planned else none)|money }}</strong></article>{% endfor %}</div>{% endif %}
 {% for kind in kinds %}<section class="panel pad"><div class="section-head"><h2>{{ {'forecast_income':'Predicted income','forecast_expense':'Predicted expenses','income':'Actual income','expense':'Actual expenses'}[kind] }}</h2><strong>{{ t[kind]|money }}</strong></div>
@@ -113,7 +114,6 @@
 {% if editable and not e.closed %}<details class="add-entry"><summary>＋ Add {{ 'predicted' if kind.startswith('forecast_') else 'actual' }} {{ 'expense' if kind.endswith('expense') else 'income' }}</summary>{{ entry_form(kind) }}</details>{% endif %}</section>{% endfor %}
 {% if tab=='expense' %}
 <section class="panel pad actual-expenses"><div class="section-head"><h2>Actual expenses</h2><strong>{{ t.expense|money }}</strong></div>
-{% for category,message in get_flashed_messages(with_categories=true) %}<p class="payment-feedback {{ category }}" role="{{ 'alert' if category=='error' else 'status' }}">{{ message }}</p>{% endfor %}
 {% set payments=e.entries|selectattr('kind','equalto','expense')|list %}
 {% for estimate in predictions.values() if estimate.kind=='forecast_expense' %}
 {% set linked=payments|selectattr('forecast_id','defined')|selectattr('forecast_id','equalto',estimate.id)|list %}

@@ -99,8 +99,9 @@ def guard():
 @app.errorhandler(400)
 @app.errorhandler(409)
 @app.errorhandler(413)
-def expense_form_error(error):
-    if request.endpoint != 'event_page' or request.method != 'POST' or request.args.get('tab') != 'expense':
+def finance_form_error(error):
+    tab = request.args.get('tab')
+    if request.endpoint != 'event_page' or request.method != 'POST' or tab not in ('expense','income','budget'):
         return error
     message = error.description
     if error.code == 413:
@@ -108,7 +109,7 @@ def expense_form_error(error):
     elif message.startswith('Invalid form token'):
         message = 'The form expired. Re-enter the amount and save it again.'
     flash(message, 'error')
-    return redirect(url_for('event_page', eid=request.view_args['eid'], tab='expense'), code=303)
+    return redirect(url_for('event_page', eid=request.view_args['eid'], tab=tab), code=303)
 
 @app.context_processor
 def context():
@@ -153,7 +154,7 @@ def amount(name='amount'):
     except InvalidOperation:
         abort(400, 'Enter a positive amount with at most two decimal places.')
 
-def paid_amount():
+def rand_amount():
     raw = re.sub(r'^R(?:AND)?\s*', '', field('amount').upper())
     if re.fullmatch(r'[0-9]{1,3}(?:[ ,\u00a0\u202f][0-9]{3})+(?:[.,][0-9]{1,2})?', raw):
         if ',' in raw and '.' not in raw and len(raw.rsplit(',', 1)[-1]) <= 2:
@@ -162,7 +163,7 @@ def paid_amount():
     elif re.fullmatch(r'[0-9]+,[0-9]{1,2}', raw):
         raw = raw.replace(',', '.')
     if not re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,2})?', raw):
-        abort(400, 'Enter the amount paid in rand, for example 1250.50 or 1 250,50.')
+        abort(400, 'Enter the amount in rand, for example 1250.50 or 1 250,50.')
     return int(Decimal(raw) * 100)
 
 
@@ -535,7 +536,7 @@ def event_page(eid):
                             and r.get('forecast_id') == prediction['id']]
                 if len(payments) > 1:
                     abort(409, 'This expense has multiple existing payments. Edit them individually.')
-                paid = paid_amount()
+                paid = rand_amount()
                 if payments:
                     payment = payments[0]
                     payment['amount'] = paid
@@ -576,13 +577,15 @@ def event_page(eid):
                         row['category'] = choice('category',[r[0] for r in con.execute('SELECT name FROM categories')])
                         row['payee'] = field('payee')
                     else:
-                        row['amount'] = amount()
+                        row['amount'] = rand_amount()
                     if not kind.startswith('forecast'):
                         row['date'] = iso('date')
                     row['file'] = upload(eid) or (old and old.get('file'))
                     if kind=='income':
                         row['method'] = choice('method',methods)
-                        row['reference'] = field('reference', row['method'] != 'Cash')
+                        row['reference'] = field('reference')
+                        if row['method'] != 'Cash' and not row['reference']:
+                            abort(400, f"Enter the payment reference for {row['method']}.")
                     if old:
                         e['entries'][e['entries'].index(old)] = row
                     else:
@@ -602,6 +605,8 @@ def event_page(eid):
                 abort(400)
             store_event(e)
             audit(eid, action)
+        if tab == 'income':
+            flash('Income entry saved.' if not action.endswith('removed') else 'Income entry removed.', 'success')
         return redirect(url_for('event_page', eid=eid, tab=tab))
     e = event_by_id(eid)
     files = {r['id']:r['name'] for r in con.execute('SELECT id,name FROM files WHERE event=?',(eid,))}

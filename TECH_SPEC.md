@@ -36,7 +36,8 @@ volume unless the host supplies a stable environment secret.
   with a final amount paid field and optional supporting document. The form
   accepts common rand formats and gives inline feedback on failed saves. Historical
   split payments and unlinked actual expenses remain visible and editable.
-  Income supports EFT, Cash, and Yoco. Expenses have a category, title,
+  Income supports EFT, Cash, and Yoco. EFT and Yoco require a reference. Income and
+  paid expenses accept common rand formats, and finance errors appear on the tab. Expenses have a category, title,
   description, quantity, unit cost, and total. The server calculates predicted
   totals from quantity and unit cost and rounds to cents. The actual form shows
   the linked prediction and accepts the real total independently. Existing

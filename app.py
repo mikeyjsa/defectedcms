@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 from hashlib import sha256
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -48,7 +48,7 @@ app.config.update(MAX_CONTENT_LENGTH=11 * 1024 * 1024, SESSION_COOKIE_SAMESITE='
 types = ['Public', 'Music', 'Corporate', 'Private', 'Collaboration']
 organizers = ['Venue Defected Studio', 'WET Productions', 'We Techno Productions PTY']
 legacy_organizer = 'WET Productions / We Techno Productions PTY'
-statuses = ['Draft', 'Confirmed', 'Completed', 'Cancelled']
+statuses = ['Draft', 'Enquiry', 'Pending deposit', 'Confirmed', 'Completed', 'Cancelled']
 methods = ['EFT', 'Cash', 'Yoco']
 
 def db():
@@ -121,14 +121,32 @@ def choice(name, options):
         abort(400, f'Invalid {name}.')
     return value
 
-def amount():
+def amount(name='amount'):
     try:
-        value = Decimal(field('amount', True))
+        value = Decimal(field(name, True))
         if not value.is_finite() or not 0 <= value <= 999999999 or value != value.quantize(Decimal('.01')):
             raise InvalidOperation
         return int(value * 100)
     except InvalidOperation:
         abort(400, 'Enter a positive amount with at most two decimal places.')
+
+def expense_details(kind):
+    details = {'description': field('description')}
+    if field('quantity') or field('unit_cost'):
+        try:
+            quantity = Decimal(field('quantity', True))
+            if not quantity.is_finite() or not 0 < quantity <= 1000000 or quantity != quantity.quantize(Decimal('.001')):
+                raise InvalidOperation
+        except InvalidOperation:
+            abort(400, 'Enter a positive quantity with up to three decimal places.')
+        unit_cost = amount('unit_cost')
+        details.update(quantity=format(quantity.normalize(), 'f'), unit_cost=unit_cost)
+        if kind == 'forecast_expense':
+            total = int((quantity * unit_cost).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+            if total > 99999999900:
+                abort(400, 'The calculated total is too large.')
+            return dict(details, amount=total)
+    return dict(details, amount=amount())
 
 def iso(name, time=False):
     value = field(name, True)
@@ -489,10 +507,13 @@ def event_page(eid):
                                                for r in e['entries']):
                         abort(400, 'Select a prediction for this type of entry.')
                     row = dict(forecast_id=forecast_id, id=old['id'] if old else secrets.token_hex(8), kind=kind,
-                               name=field('name', True), amount=amount(), category='', method='', reference='', date='', file=None)
+                               name=field('name', True), category='', method='', reference='', date='', file=None)
                     if kind.endswith('expense'):
+                        row.update(expense_details(kind))
                         row['category'] = choice('category',[r[0] for r in con.execute('SELECT name FROM categories')])
                         row['payee'] = field('payee')
+                    else:
+                        row['amount'] = amount()
                     if not kind.startswith('forecast'):
                         row['date'] = iso('date')
                     row['file'] = upload(eid) or (old and old.get('file'))
@@ -605,7 +626,16 @@ def event_report(eid):
              'income':'Actual income','expense':'Actual expense'}
     files = {row['id']: row['name'] for row in db().execute('SELECT id,name FROM files WHERE event=?', (eid,))}
     headers = ['Type','Description','Category or source','Payment method','Reference','Date','Supporting file','Amount (ZAR)']
-    rows = [[kinds[row['kind']],row['name'],row['category'] or row.get('payee',''),row['method'],
+
+    def line_details(row):
+        parts = [row['name']]
+        if row.get('description'):
+            parts.append(row['description'])
+        if row.get('quantity'):
+            parts.append(f"{row['quantity']} × {money(row['unit_cost'])}")
+        return ' · '.join(parts)
+
+    rows = [[kinds[row['kind']],line_details(row),row['category'] or row.get('payee',''),row['method'],
              row['reference'],row['date'],files.get(row.get('file'),''),str(Decimal(row['amount'])/100)]
             for row in sorted(event['entries'], key=lambda row: (list(kinds).index(row['kind']),row['date']))]
     stat_keys = [('Predicted income','forecast_income'),('Predicted expenses','forecast_expense'),

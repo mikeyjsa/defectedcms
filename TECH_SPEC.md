@@ -28,11 +28,16 @@ volume unless the host supplies a stable environment secret.
 - The calendar supports month navigation and event creation on a selected date.
   Events hold event type, times, status, organizer, optional client, attendance,
   social links, music style, notes, a private event image, and event documents.
-  Organizers include Venue Defected Studio, WET Productions, and We Techno
+  Calendar status labels and colours distinguish enquiries, pending deposits,
+  confirmed events, and other statuses. Organizers include Venue Defected Studio, WET Productions, and We Techno
   Productions PTY. Existing combined organizer values survive updates.
 - Income and Expenses each show predicted and actual entries. Actual entries
   can reference a prediction, including multiple payments against one estimate.
-  Income supports EFT, Cash, and Yoco. Expense categories are configurable.
+  Income supports EFT, Cash, and Yoco. Expenses have a category, title,
+  description, quantity, unit cost, and total. The server calculates predicted
+  totals from quantity and unit cost and rounds to cents. The actual form shows
+  the linked prediction and accepts the real total independently. Existing
+  lump-sum entries still work. Expense categories are configurable.
   Quotes, receipts, invoices, and proof of payment can accompany either entry.
   Completed events can be financially closed or reopened. Cloning copies event
   details and optionally predictions, with fresh transaction and attachment state.

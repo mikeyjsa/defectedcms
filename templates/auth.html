@@ -1,0 +1,7 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }} · Defected Studio</title><link rel="stylesheet" href="/static/style.css">
+<body class="auth"><section class="auth-box"><img src="/static/logo.png" alt="Defected Studio"><h1>{{ title }}</h1>
+{% if invite %}<p>{{ invite.email }} · {{ invite.role }}</p>{% else %}<p>Access your studio management workspace.</p>{% endif %}
+{% if error %}<p role="alert" class="negative">{{ error }}</p>{% endif %}
+<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+{% if not invite %}<label>Email<input name="email" type="email" required autocomplete="username"></label>{% endif %}
+<label>Password<input name="password" type="password" required autocomplete="{{ 'new-password' if invite else 'current-password' }}"></label><button class="primary">{{ 'Create account' if invite else 'Sign in' }}</button></form></section><div class="auth-image"></div></body></html>

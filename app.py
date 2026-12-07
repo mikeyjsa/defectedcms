@@ -1,0 +1,472 @@
+import calendar
+import csv
+import io
+import json
+import os
+import secrets
+import sqlite3
+from hashlib import sha256
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from flask import Flask, abort, g, redirect, render_template, request, send_file, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
+
+app = Flask(__name__)
+volume = os.getenv('RAILWAY_VOLUME_MOUNT_PATH')
+if os.getenv('RAILWAY_ENVIRONMENT_ID') and not volume:
+    raise RuntimeError('Attach a Railway volume before starting the studio service.')
+root = Path(volume or os.getenv('STUDIO_DATA_DIR') or app.instance_path)
+root.mkdir(exist_ok=True)
+key = root / 'session.key'
+try:
+    with key.open('x') as handle:
+        handle.write(secrets.token_hex(32))
+    key.chmod(0o600)
+except FileExistsError:
+    pass
+app.secret_key = os.getenv('SECRET_KEY') or key.read_text()
+@app.after_request
+def privacy_headers(response):
+    if request.endpoint != 'static':
+        response.headers['Cache-Control'] = 'private, no-store'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'self'; object-src 'none'; base-uri 'none'; "
+        "form-action 'self'; frame-ancestors 'none'"
+    )
+    if app.config['SESSION_COOKIE_SECURE']:
+        response.headers['Strict-Transport-Security'] = 'max-age=31536000'
+    return response
+
+app.config.update(MAX_CONTENT_LENGTH=11 * 1024 * 1024, SESSION_COOKIE_SAMESITE='Lax',
+                  SESSION_COOKIE_SECURE=os.getenv('SECURE_COOKIES') == '1' or bool(os.getenv('RAILWAY_ENVIRONMENT_ID')))
+types = ['Public', 'Music', 'Corporate', 'Private', 'Collaboration']
+organizers = ['Venue Defected Studio', 'WET Productions / We Techno Productions PTY']
+statuses = ['Draft', 'Confirmed', 'Completed', 'Cancelled']
+methods = ['EFT', 'Cash', 'Yoco']
+
+def db():
+    if 'db' not in g:
+        g.db = sqlite3.connect(root / 'studio.sqlite')
+        g.db.row_factory = sqlite3.Row
+        g.db.executescript("""
+        CREATE TABLE IF NOT EXISTS login_attempts(source TEXT, at INTEGER);
+        CREATE INDEX IF NOT EXISTS login_attempts_source ON login_attempts(source, at);
+        CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, email TEXT UNIQUE, password TEXT, role TEXT, active INTEGER DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS invites(token TEXT PRIMARY KEY, email TEXT, role TEXT, expires TEXT);
+        CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, event INTEGER, name TEXT, data BLOB);
+        CREATE TABLE IF NOT EXISTS categories(name TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS audit(event INTEGER, actor TEXT, action TEXT, at TEXT);
+        INSERT OR IGNORE INTO categories VALUES ('Staff'),('Stock'),('Talent'),('Production'),('Marketing'),('Security'),('Venue'),('Other');
+        """)
+    return g.db
+
+@app.teardown_appcontext
+def close(_):
+    connection = g.pop('db', None)
+    if connection is not None:
+        connection.close()
+
+def today():
+    return datetime.now(ZoneInfo('Africa/Johannesburg')).date()
+
+@app.before_request
+def guard():
+    if request.endpoint in ('static', 'health'):
+        return
+    session.setdefault('csrf', secrets.token_urlsafe(24))
+    if request.method == 'POST':
+        if not secrets.compare_digest(request.form.get('csrf', ''), session['csrf']):
+            abort(400, 'Invalid form token. Reload the page and try again.')
+    g.user = db().execute('SELECT * FROM users WHERE id=? AND active=1', (session.get('uid'),)).fetchone()
+    if not g.user and request.endpoint not in ('login', 'join'):
+        return redirect(url_for('login'))
+
+@app.context_processor
+def context():
+    return dict(types=types, organizers=organizers, statuses=statuses, methods=methods,
+                categories=[r[0] for r in db().execute('SELECT name FROM categories ORDER BY name')],
+                editable=bool(g.user and g.user['role'] != 'Viewer'), today=today().isoformat())
+
+@app.template_filter('money')
+def money(cents):
+    return '—' if cents is None else f'R {Decimal(cents)/100:,.2f}'
+
+@app.template_filter('day')
+def day(value):
+    return date.fromisoformat(value[:10]).strftime('%d %b %Y')
+
+def field(name, required=False):
+    value = request.form.get(name, '').strip()
+    if (required and not value) or len(value) > 3000:
+        abort(400, f'Check the {name} field.')
+    return value
+
+def choice(name, options):
+    value = field(name, True)
+    if value not in options:
+        abort(400, f'Invalid {name}.')
+    return value
+
+def amount():
+    try:
+        value = Decimal(field('amount', True))
+        if not value.is_finite() or not 0 <= value <= 999999999 or value != value.quantize(Decimal('.01')):
+            raise InvalidOperation
+        return int(value * 100)
+    except InvalidOperation:
+        abort(400, 'Enter a positive amount with at most two decimal places.')
+
+def iso(name, time=False):
+    value = field(name, True)
+    try:
+        return (datetime.fromisoformat(value).isoformat(timespec='minutes') if time else date.fromisoformat(value).isoformat())
+    except ValueError:
+        abort(400, f'Invalid {name}.')
+
+@app.get('/health')
+def health():
+    db().execute('SELECT 1').fetchone()
+    return 'OK', 200
+
+@app.route('/login', methods=['GET','POST'])
+def login():
+    if g.user:
+        return redirect('/')
+    error = ''
+    if request.method == 'POST':
+        con = db()
+        email = field('email').lower()
+        cutoff = int(datetime.now().timestamp()) - 900
+        sources = ('ip:' + (request.remote_addr or 'unknown'), 'email:' + email)
+        with con:
+            con.execute('BEGIN IMMEDIATE')
+            con.execute('DELETE FROM login_attempts WHERE at <= ?', (cutoff,))
+            for source, limit in zip(sources, (30, 8)):
+                if con.execute('SELECT count(*) FROM login_attempts WHERE source=? AND at>?', (source, cutoff)).fetchone()[0] >= limit:
+                    return render_template('auth.html', title='Sign in',
+                                           error='Too many sign-in attempts. Try again in 15 minutes.'), 429
+            con.executemany('INSERT INTO login_attempts VALUES (?,?)',
+                            [(source, int(datetime.now().timestamp())) for source in sources])
+        user = con.execute('SELECT * FROM users WHERE email=? AND active=1', (email,)).fetchone()
+        if user and check_password_hash(user['password'], field('password')):
+            with con:
+                con.execute('DELETE FROM login_attempts WHERE source=?', (sources[1],))
+            session.clear()
+            session['uid'] = user['id']
+            return redirect('/')
+        error = 'Email or password is incorrect.'
+    return render_template('auth.html', title='Sign in', error=error)
+
+@app.post('/logout')
+def logout():
+    session.clear()
+    return redirect('/login')
+
+@app.cli.command('create-owner')
+def create_owner():
+    import click
+    email = click.prompt('Owner email').strip().lower()
+    password = click.prompt('Password (at least 12 characters)', hide_input=True, confirmation_prompt=True)
+    if len(password) < 12 or '@' not in email:
+        raise click.ClickException('Enter a valid email and a password of at least 12 characters.')
+    with db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        if con.execute('SELECT 1 FROM users WHERE role=?', ('Admin',)).fetchone():
+            raise click.ClickException('An owner already exists.')
+        con.execute('INSERT INTO users(email,password,role) VALUES (?,?,?)', (email, generate_password_hash(password), 'Admin'))
+    click.echo('Owner created.')
+
+@app.route('/join/<token>', methods=['GET','POST'])
+def join(token):
+    digest = sha256(token.encode()).hexdigest()
+    con = db()
+    with con:
+        if request.method == 'POST':
+            con.execute('BEGIN IMMEDIATE')
+        invite = con.execute('SELECT * FROM invites WHERE token=? AND expires>?', (digest, datetime.now().isoformat())).fetchone()
+        if not invite:
+            abort(404, 'This invitation has expired or has already been used.')
+        if request.method == 'POST':
+            password = field('password', True)
+            if len(password) < 12:
+                return render_template('auth.html', title='Accept invitation', invite=invite, error='Use at least 12 characters.')
+            cursor = con.execute('INSERT INTO users(email,password,role) VALUES (?,?,?)',
+                                 (invite['email'], generate_password_hash(password), invite['role']))
+            con.execute('DELETE FROM invites WHERE email=?', (invite['email'],))
+            session.clear()
+            session['uid'] = cursor.lastrowid
+            return redirect('/')
+    return render_template('auth.html', title='Accept invitation', invite=invite)
+
+@app.route('/team', methods=['GET','POST'])
+def team():
+    if g.user['role'] != 'Admin':
+        abort(403)
+    con = db()
+    link = None
+    if request.method == 'POST':
+        with con:
+            action = field('action')
+            if action == 'invite':
+                email = field('email', True).lower()
+                if '@' not in email or con.execute('SELECT 1 FROM users WHERE email=?', (email,)).fetchone():
+                    abort(400, 'Enter an email that does not already have an account.')
+                role = choice('role', ['Manager', 'Viewer'])
+                token = secrets.token_urlsafe(32)
+                con.execute('DELETE FROM invites WHERE email=?', (email,))
+                con.execute('INSERT INTO invites VALUES (?,?,?,?)', (sha256(token.encode()).hexdigest(),
+                            email, role, (datetime.now()+timedelta(days=3)).isoformat()))
+                public_url = os.getenv('PUBLIC_BASE_URL')
+                if not public_url and os.getenv('RAILWAY_PUBLIC_DOMAIN'):
+                    public_url = 'https://' + os.environ['RAILWAY_PUBLIC_DOMAIN']
+                link = (public_url.rstrip('/') + url_for('join', token=token)
+                        if public_url else url_for('join', token=token, _external=True))
+            elif action == 'update':
+                con.execute('UPDATE users SET role=?,active=? WHERE id=? AND role!=?',
+                            (choice('role', ['Manager','Viewer']), choice('active',['0','1']), field('id'), 'Admin'))
+            elif action == 'category':
+                con.execute('INSERT OR IGNORE INTO categories VALUES (?)', (field('name', True),))
+            else:
+                abort(400)
+    return render_template('main.html', page='team', users=con.execute('SELECT * FROM users ORDER BY id').fetchall(), link=link)
+
+def load_events():
+    return [dict(json.loads(r['data']), id=r['id']) for r in db().execute('SELECT * FROM events')]
+
+def event_by_id(event_id):
+    row = db().execute('SELECT data FROM events WHERE id=?', (event_id,)).fetchone()
+    if not row:
+        abort(404)
+    return dict(json.loads(row[0]), id=event_id)
+
+def totals(event):
+    result = {k: 0 for k in ('income', 'expense', 'forecast_income', 'forecast_expense')}
+    present = set()
+    for row in event['entries']:
+        result[row['kind']] += row['amount']
+        present.add(row['kind'])
+    result['profit'] = result['income'] - result['expense']
+    result['projected'] = result['forecast_income'] - result['forecast_expense']
+    result['planned'] = {'forecast_income','forecast_expense'} <= present
+    result['margin'] = result['profit'] / result['income'] * 100 if result['income'] else None
+    return result
+
+def filtered(events, by_date=True):
+    args = request.args
+    return sorted([e for e in events if
+                   (not args.get('organizer') or e['organizer'] == args['organizer']) and
+                   (not args.get('type') or e['type'] == args['type']) and
+                   (not args.get('status') or e['status'] == args['status']) and
+                   (not by_date or args.get('from','') <= e['start'][:10] <= (args.get('to') or '9999'))],
+                  key=lambda e: e['start'])
+
+@app.get('/')
+def dashboard():
+    current = today()
+    month = current.strftime('%Y-%m')
+    events = filtered(load_events(), by_date=False)
+    selected_month = request.args.get('month') or month
+    period = [e for e in events if e['start'].startswith(selected_month)]
+    upcoming = [e for e in period if e['end'] >= current.isoformat() and e['status'] not in ('Cancelled','Completed')]
+    future = [e for e in events if e['end'] >= current.isoformat() and e['status'] not in ('Cancelled','Completed')]
+    actual = [e for e in period if e['end'] < current.isoformat() or e['status'] in ('Completed','Cancelled')]
+    summary = {k: sum(totals(e)[k] for e in group) for group, keys in (
+        (upcoming, ('forecast_income','forecast_expense','projected')), (actual, ('income','expense','profit'))) for k in keys}
+    return render_template('main.html', page='dashboard', summary=summary, upcoming=future[:5], actual=actual,
+                           month=selected_month, planned_count=sum(totals(e)['planned'] for e in upcoming),
+                           alerts=[(e,'Missing forecast' if not totals(e)['planned'] else 'Projected loss') for e in future
+                                   if not totals(e)['planned'] or totals(e)['projected'] < 0] +
+                                  [(e,'Financial review due') for e in events if (e['end'] < current.isoformat() or
+                                    e['status']=='Completed') and e['status']!='Cancelled' and not e['closed']],
+                           totals=totals)
+
+@app.get('/calendar')
+def schedule():
+    try:
+        month = date.fromisoformat((request.args.get('month') or today().strftime('%Y-%m')) + '-01')
+        following = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
+        previous = month - timedelta(days=1)
+    except (ValueError, OverflowError):
+        abort(400)
+    events = [e for e in filtered(load_events(), False) if e['start'][:10] < following.isoformat() and e['end'][:10] >= month.isoformat()]
+    return render_template('main.html', page='calendar', month=month, previous=previous, following=following,
+                           weeks=calendar.Calendar().monthdatescalendar(month.year, month.month), events=events, totals=totals)
+
+def ensure_editor():
+    if g.user['role'] == 'Viewer':
+        abort(403)
+
+def event_fields():
+    start, end = iso('start', True), iso('end', True)
+    if end < start:
+        abort(400, 'End must be after start.')
+    crowd = {}
+    for key in ('expected', 'attendance'):
+        value = field(key)
+        if value and (not value.isascii() or not value.isdigit() or len(value) > 8):
+            abort(400, 'Attendance must be a whole number.')
+        crowd[key] = value
+    return dict(name=field('name', True), start=start, end=end, type=choice('type',types),
+                organizer=choice('organizer',organizers), status=choice('status',statuses),
+                music=field('music'), social=field('social'), notes=field('notes'), **crowd)
+
+def audit(eid, action):
+    db().execute('INSERT INTO audit VALUES (?,?,?,?)', (eid,g.user['email'],action,datetime.now().isoformat(timespec='seconds')))
+
+def create_event(event):
+    eid = db().execute('INSERT INTO events(data) VALUES (?)', (json.dumps(event),)).lastrowid
+    audit(eid, 'Event created')
+    return redirect(url_for('event_page', eid=eid))
+
+@app.route('/events/new', methods=['GET','POST'])
+def new_event():
+    ensure_editor()
+    if request.method == 'POST':
+        with db():
+            return create_event(dict(event_fields(), entries=[], closed=False))
+    start = request.args.get('date', today().isoformat())
+    return render_template('main.html', page='new', e=dict(start=start+'T18:00', end=start+'T23:00'))
+
+def upload(eid, required=False):
+    file = request.files.get('attachment')
+    if not file or not file.filename:
+        if required:
+            abort(400, 'Select a file.')
+        return None
+    name = Path(file.filename.replace('\\','/')).name[:180]
+    data = file.read(10*1024*1024+1)
+    if len(data) > 10*1024*1024 or not data.startswith((b'%PDF-', b'\xff\xd8\xff', b'\x89PNG\r\n\x1a\n', b'GIF87a', b'GIF89a')) and not (data[:4]==b'RIFF' and data[8:12]==b'WEBP'):
+        abort(400, 'Use a PNG, JPEG, GIF, WebP, or PDF file up to 10 MB.')
+    return db().execute('INSERT INTO files(event,name,data) VALUES (?,?,?)',(eid,name,data)).lastrowid
+
+@app.get('/files/<int:fid>')
+def attachment(fid):
+    r = db().execute('SELECT * FROM files WHERE id=?', (fid,)).fetchone()
+    if not r:
+        abort(404)
+    response = send_file(io.BytesIO(r['data']), mimetype='application/octet-stream', as_attachment=True, download_name=r['name'])
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+@app.route('/events/<int:eid>', methods=['GET','POST'])
+def event_page(eid):
+    con = db()
+    tab = request.args.get('tab','details')
+    if request.method == 'POST':
+        ensure_editor()
+        with con:
+            con.execute('BEGIN IMMEDIATE')
+            e = event_by_id(eid)
+            action = field('action')
+            if action == 'clone':
+                target = date.fromisoformat(iso('date'))
+                delta = target - date.fromisoformat(e['start'][:10])
+                copy = dict(e, name=e['name']+' (copy)', status='Draft', closed=False, attendance='',
+                            start=(datetime.fromisoformat(e['start'])+delta).isoformat(timespec='minutes'),
+                            end=(datetime.fromisoformat(e['end'])+delta).isoformat(timespec='minutes'),
+                            entries=[r for r in e['entries'] if r['kind'].startswith('forecast_')] if request.form.get('budget') else [],
+                            documents=[])
+                return create_event(copy)
+            if action == 'close':
+                if e['status'] != 'Completed':
+                    abort(400, 'Complete the event before closing its finances.')
+                e['closed'] = not e['closed']
+            elif action == 'details':
+                details = event_fields()
+                if e['closed'] and details['status'] != 'Completed':
+                    abort(400, 'Reopen finances before changing status.')
+                e.update(details)
+            elif action in ('inventory','remove'):
+                if e['closed']:
+                    abort(409, 'Reopen finances before editing entries.')
+                old = next((r for r in e['entries'] if r['id']==field('id')),None)
+                if action == 'remove':
+                    if not old:
+                        abort(404)
+                    e['entries'].remove(old)
+                else:
+                    kind = choice('kind',['income','expense','forecast_income','forecast_expense'])
+                    row = dict(id=old['id'] if old else secrets.token_hex(8), kind=kind,
+                               name=field('name', True), amount=amount(), category='', method='', reference='', date='', file=None)
+                    if kind.endswith('expense'):
+                        row['category'] = choice('category',[r[0] for r in con.execute('SELECT name FROM categories')])
+                        row['payee'] = field('payee')
+                    if not kind.startswith('forecast'):
+                        row['date'] = iso('date')
+                        row['file'] = upload(eid) or (old and old['file'])
+                    if kind=='income':
+                        row['method'] = choice('method',methods)
+                        row['reference'] = field('reference', row['method'] != 'Cash')
+                    if old:
+                        e['entries'][e['entries'].index(old)] = row
+                    else:
+                        e['entries'].append(row)
+                if old and old.get('file') and (action=='remove' or old['file'] != row['file']):
+                    con.execute('DELETE FROM files WHERE id=? AND event=?',(old['file'],eid))
+                action = f'{kind.replace("_"," ").title()} {"updated" if old else "added"}' if action=='inventory' else f'{old["kind"].replace("_"," ").title()} removed'
+            elif action == 'file':
+                e.setdefault('documents',[]).append(upload(eid, True))
+            elif action == 'remove_file':
+                fid = next((v for v in e.get('documents',[]) if str(v)==field('id')),None)
+                if not fid:
+                    abort(404)
+                e['documents'].remove(fid)
+                con.execute('DELETE FROM files WHERE id=? AND event=?',(fid,eid))
+            else:
+                abort(400)
+            con.execute('UPDATE events SET data=? WHERE id=?',(json.dumps(e),eid))
+            audit(eid, action)
+        return redirect(url_for('event_page', eid=eid, tab=tab))
+    e = event_by_id(eid)
+    files = {r['id']:r['name'] for r in con.execute('SELECT id,name FROM files WHERE event=?',(eid,))}
+    history = con.execute('SELECT * FROM audit WHERE event=? ORDER BY rowid DESC',(eid,)).fetchall()
+    return render_template('main.html', page='event', e=e, tab=tab, t=totals(e), files=files, history=history)
+
+@app.get('/reports')
+def reports():
+    transaction = request.args.get('view') == 'transactions'
+    events = filtered(load_events(), not transaction)
+    view = request.args.get('view','events')
+    def lines(e):
+        return [r for r in e['entries'] if
+                (not request.args.get('category') or r['category']==request.args['category']) and
+                (not request.args.get('method') or r['method']==request.args['method']) and
+                (not transaction or (r['date'] and request.args.get('from','') <= r['date'] <= (request.args.get('to') or '9999')))]
+    if not transaction:
+        if view=='upcoming':
+            events = [e for e in events if e['end'] >= today().isoformat() and e['status'] not in ('Completed','Cancelled')]
+        if view=='past':
+            events = [e for e in events if e['end'] < today().isoformat() or e['status'] in ('Completed','Cancelled')]
+        if request.args.get('category') or request.args.get('method'):
+            events = [dict(e, entries=lines(e)) for e in events if lines(e)]
+        headers = ['Event','Date','Organizer','Status','Expected crowd','Forecast income','Budgeted expenses','Projected profit','Turnover','Expenses','Profit','Margin %','Profit variance']
+        rows = []
+        for e in events:
+            t = totals(e)
+            rows.append([e['name'],e['start'][:10],e['organizer'],e['status'],e['expected'],
+                        *[str(Decimal(t[k])/100) if t['planned'] or k in ('income','expense','profit') else '' for k in
+                          ('forecast_income','forecast_expense','projected','income','expense','profit')],
+                        f'{t["margin"]:.1f}' if t['margin'] is not None else '',
+                        str(Decimal(t['profit']-t['projected'])/100) if t['planned'] else ''])
+    else:
+        headers = ['Event','Date','Type','Description','Category','Payment method','Reference','Amount (ZAR)']
+        rows = sorted([[e['name'],r['date'],r['kind'].title(),r['name'],r['category'],r['method'],r['reference'],
+                        str(Decimal(r['amount'])/100)] for e in events for r in lines(e)], key=lambda r:r[1], reverse=True)
+    if request.args.get('export') == 'csv':
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(headers)
+        for row in rows:
+            writer.writerow(["'"+v if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@')) and not v.replace('.', '', 1).lstrip('-').isdigit() else v for v in row])
+        return send_file(io.BytesIO(out.getvalue().encode('utf-8-sig')), mimetype='text/csv', as_attachment=True, download_name='defected-studio-report.csv')
+    params = request.args.to_dict()
+    params['export']='csv'
+    return render_template('main.html', page='reports', headers=headers, rows=rows, params=params, view=view)

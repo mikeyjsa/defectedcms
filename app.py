@@ -372,7 +372,7 @@ def event_page(eid):
                 copy = dict(e, name=e['name']+' (copy)', status='Draft', closed=False, attendance='',
                             start=(datetime.fromisoformat(e['start'])+delta).isoformat(timespec='minutes'),
                             end=(datetime.fromisoformat(e['end'])+delta).isoformat(timespec='minutes'),
-                            entries=[r for r in e['entries'] if r['kind'].startswith('forecast_')] if request.form.get('budget') else [],
+                            entries=[dict(r, file=None) for r in e['entries'] if r['kind'].startswith('forecast_')] if request.form.get('budget') else [],
                             documents=[])
                 return create_event(copy)
             if action == 'close':
@@ -392,16 +392,25 @@ def event_page(eid):
                     if not old:
                         abort(404)
                     e['entries'].remove(old)
+                    for entry in e['entries']:
+                        if entry.get('forecast_id') == old['id']:
+                            entry.pop('forecast_id')
                 else:
                     kind = choice('kind',['income','expense','forecast_income','forecast_expense'])
-                    row = dict(id=old['id'] if old else secrets.token_hex(8), kind=kind,
+                    if old and kind != old['kind']:
+                        abort(400, 'An entry cannot change between predicted and actual.')
+                    forecast_id = field('forecast_id')
+                    if forecast_id and not any(r['id'] == forecast_id and r['kind'] == 'forecast_' + kind
+                                               for r in e['entries']):
+                        abort(400, 'Select a prediction for this type of entry.')
+                    row = dict(forecast_id=forecast_id, id=old['id'] if old else secrets.token_hex(8), kind=kind,
                                name=field('name', True), amount=amount(), category='', method='', reference='', date='', file=None)
                     if kind.endswith('expense'):
                         row['category'] = choice('category',[r[0] for r in con.execute('SELECT name FROM categories')])
                         row['payee'] = field('payee')
                     if not kind.startswith('forecast'):
                         row['date'] = iso('date')
-                        row['file'] = upload(eid) or (old and old['file'])
+                    row['file'] = upload(eid) or (old and old.get('file'))
                     if kind=='income':
                         row['method'] = choice('method',methods)
                         row['reference'] = field('reference', row['method'] != 'Cash')
@@ -428,7 +437,8 @@ def event_page(eid):
     e = event_by_id(eid)
     files = {r['id']:r['name'] for r in con.execute('SELECT id,name FROM files WHERE event=?',(eid,))}
     history = con.execute('SELECT * FROM audit WHERE event=? ORDER BY rowid DESC',(eid,)).fetchall()
-    return render_template('main.html', page='event', e=e, tab=tab, t=totals(e), files=files, history=history)
+    return render_template('main.html', page='event', e=e, tab=tab, t=totals(e), files=files, history=history,
+                           predictions={r['id']: r for r in e['entries'] if r['kind'].startswith('forecast_')})
 
 @app.get('/reports')
 def reports():

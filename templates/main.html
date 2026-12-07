@@ -42,15 +42,15 @@
 {% endif %}
 <label>Invoice, quote, receipt or proof of payment<input name="attachment" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label>
 </div><button class="primary">{{ 'Save changes' if row else 'Add entry' }}</button></form>{% endmacro %}
-{% set titles={'dashboard':'Dashboard','calendar':'Calendar','new':'New event','event':e.name if e is defined else '', 'reports':'Reports','team':'Team settings','inbox':'Studio inbox','documents':'Documents'} %}
+{% set titles={'dashboard':'Dashboard','calendar':'Calendar','new':'New event','event':e.name if e is defined else '', 'reports':'Reports','team':'Team settings','inbox':'Studio inbox','documents':'Documents','general_expenses':'General Expenses'} %}
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ titles[page] }} · Defected Studio</title><link rel="stylesheet" href="/static/style.css"><link rel="icon" href="/static/logo.png"></head>
 <body><aside class="sidebar"><a href="/" class="brand"><img src="/static/logo.png" alt="Defected Studio"></a><nav aria-label="Main navigation">
-{% for key,href,label,icon in [('dashboard','/','Dashboard','◫'),('calendar','/calendar','Calendar','▦'),('reports','/reports','Reports','▤'),('documents','/documents','Documents','▱'),('team','/team','Team settings','⚙')] %}
+{% for key,href,label,icon in [('dashboard','/','Dashboard','◫'),('calendar','/calendar','Calendar','▦'),('general_expenses','/general-expenses','General Expenses','↘'),('reports','/reports','Reports','▤'),('documents','/documents','Documents','▱'),('team','/team','Team settings','⚙')] %}
 {% if key!='team' or g.user.role=='Admin' %}<a href="{{ href }}" class="{{ 'active' if page==key or key=='calendar' and page in ('event','new') }}"><span aria-hidden="true">{{ icon }}</span>{{ label }}</a>{% endif %}{% endfor %}</nav>
 <div class="profile"><span class="avatar">{{ g.user.email[0]|upper }}</span><div><strong>{{ g.user.email.split('@')[0] }}</strong><small>{{ g.user.role }}</small></div><form action="/logout" method="post">{{ hidden() }}<button class="signout" aria-label="Sign out" title="Sign out">↪</button></form></div></aside>
 <main><header class="top"><span>Studio management <b>/</b> {{ titles[page] }}</span><span class="timezone">Cape Town · ZAR</span></header><div class="content">
 <div class="page-head {{ 'studio-hero' if page=='dashboard' }}"><div><h1>{{ titles[page] }}</h1>
-{% if page=='dashboard' %}<p>Event forecasts and financial performance at a glance.</p>{% elif page=='calendar' %}<p>Plan and manage your studio events.</p>{% elif page=='reports' %}<p>Review event performance and export your financial records.</p>{% elif page=='event' %}<p>{{ e.start|day }} · {{ e.type }} · {{ e.organizer }}{% if e.client %} · Client: {{ e.client }}{% endif %}</p>{% endif %}</div>
+{% if page=='dashboard' %}<p>Event forecasts and financial performance at a glance.</p>{% elif page=='calendar' %}<p>Plan and manage your studio events.</p>{% elif page=='reports' %}<p>Review event performance and export your financial records.</p>{% elif page=='general_expenses' %}<p>Track venue maintenance, setup, and other costs outside individual events.</p>{% elif page=='event' %}<p>{{ e.start|day }} · {{ e.type }} · {{ e.organizer }}{% if e.client %} · Client: {{ e.client }}{% endif %}</p>{% endif %}</div>
 {% if editable and page in ('dashboard','calendar') %}<a class="button primary" href="/events/new">＋ Add event</a>{% endif %}
 {% if page=='event' %}<div class="actions"><span class="badge {{ e.status|lower|replace(' ','-') }}">{{ 'Financially closed' if e.closed else e.status }}</span><a class="button" href="{{ url_for('event_report',eid=e.id) }}">Download event PDF</a></div>{% endif %}</div>
 
@@ -76,6 +76,7 @@
 </section>
 <section><div class="section-head"><h2>Actual performance</h2><span>Past and closed events in this period</span></div>
 <div class="metrics">{% for key,label,icon in [('income','Recorded turnover','↗'),('expense','Recorded expenses','↘'),('profit','Actual profit','◈')] %}<article><span class="metric-icon pale">{{ icon }}</span><p>{{ label }}</p><strong>{{ summary[key]|money }}</strong>{% if key=='profit' and summary.income %}<small>{{ '%.1f'|format(summary.profit/summary.income*100) }}% margin</small>{% endif %}</article>{% endfor %}</div></section>
+<section class="panel"><div class="panel-head"><h2>General expenses paid <small>{{ month }} · Venue-wide</small></h2><div class="actions"><strong>{{ overhead|money }}</strong><a href="{{ url_for('general_expenses',**overhead_dates) }}">View general expenses →</a></div></div></section>
 <section class="panel"><div class="panel-head"><h2>Upcoming events <small>{{ windows[window] }}</small></h2><a href="/calendar">View calendar →</a></div>
 <div class="scroll"><table><thead><tr><th>Event</th><th>Date</th><th>Status</th><th>Expected income</th><th>Planned expenses</th><th>Projected profit</th><th>Income received</th><th>Expenses paid</th></tr></thead><tbody>
 {% for item,x in upcoming %}<tr><td><a class="event-link" href="{{ url_for('event_page',eid=item.id) }}">{{ item.name }}</a><small>{{ item.organizer }}{% if item.client %} · {{ item.client }}{% endif %}</small></td><td>{{ item.start|day }}</td><td><span class="badge {{ item.status|lower|replace(' ','-') }}">{{ item.status }}</span></td>
@@ -146,9 +147,11 @@
 {% if editable %}<form method="post" enctype="multipart/form-data">{{ hidden('file') }}<label>Upload an image or PDF<input name="attachment" type="file" required accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label><button class="primary">Upload file</button></form>{% endif %}</section>
 {% elif tab=='history' %}<section class="panel pad"><h2>Activity history</h2>{% for item in history %}<div class="transaction"><strong>{{ item.action }}</strong><small>{{ item.actor }} · {{ item.at|replace('T',' ') }}</small></div>{% endfor %}</section>{% endif %}
 
+{% elif page=='general_expenses' %}{% include 'general_expenses.html' %}
+
 {% elif page=='reports' %}
 <section class="panel pad"><form method="get" class="filters report-filters">
-<label>Report<select name="view">{% for key,label in [('events','All events'),('upcoming','Upcoming events'),('past','Past events'),('transactions','Transactions')] %}<option value="{{ key }}" {{ 'selected' if view==key }}>{{ label }}</option>{% endfor %}</select></label>
+<label>Report<select name="view">{% for key,label in [('events','All events'),('upcoming','Upcoming events'),('past','Past events'),('transactions','Transactions'),('general','General expenses')] %}<option value="{{ key }}" {{ 'selected' if view==key }}>{{ label }}</option>{% endfor %}</select></label>
 {{ input('from','From',request.args.get('from',''),'date') }}{{ input('to','To',request.args.get('to',''),'date') }}
 {{ select('organizer','Organizer',organizers,request.args.get('organizer'),'All organizers') }}{{ select('type','Event type',types,request.args.get('type'),'All types') }}{{ select('status','Status',statuses,request.args.get('status'),'All statuses') }}
 {{ select('category','Expense category',categories,request.args.get('category'),'All categories') }}{{ select('method','Payment method',methods,request.args.get('method'),'All methods') }}<button class="primary">Run report</button></form></section>

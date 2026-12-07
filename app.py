@@ -64,6 +64,12 @@ def db():
         CREATE TABLE IF NOT EXISTS invites(token TEXT PRIMARY KEY, email TEXT, role TEXT, expires TEXT);
         CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, event INTEGER, name TEXT, data BLOB);
+        CREATE TABLE IF NOT EXISTS general_expenses(
+            id INTEGER PRIMARY KEY, paid_on TEXT NOT NULL, title TEXT NOT NULL,
+            category TEXT NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL,
+            payee TEXT NOT NULL, notes TEXT NOT NULL, file_id INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS general_expenses_date ON general_expenses(paid_on);
         CREATE TABLE IF NOT EXISTS categories(name TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS inbox(
             id INTEGER PRIMARY KEY, sender INTEGER NOT NULL, recipient INTEGER NOT NULL,
@@ -72,7 +78,7 @@ def db():
         CREATE INDEX IF NOT EXISTS inbox_recipient ON inbox(recipient,done);
         CREATE INDEX IF NOT EXISTS inbox_participants ON inbox(sender,recipient,kind,id);
         CREATE TABLE IF NOT EXISTS audit(event INTEGER, actor TEXT, action TEXT, at TEXT);
-        INSERT OR IGNORE INTO categories VALUES ('Staff'),('Stock'),('Talent'),('Production'),('Marketing'),('Security'),('Venue'),('Other');
+        INSERT OR IGNORE INTO categories VALUES ('Staff'),('Stock'),('Talent'),('Production'),('Marketing'),('Security'),('Venue'),('Other'),('Maintenance'),('Setup');
         """)
     return g.db
 
@@ -102,7 +108,9 @@ def guard():
 @app.errorhandler(413)
 def finance_form_error(error):
     tab = request.args.get('tab')
-    if request.endpoint != 'event_page' or request.method != 'POST' or tab not in ('expense','income','budget'):
+    general = request.endpoint == 'general_expenses'
+    if request.method != 'POST' or (not general and
+       (request.endpoint != 'event_page' or tab not in ('expense','income','budget'))):
         return error
     message = error.description
     if error.code == 413:
@@ -110,6 +118,8 @@ def finance_form_error(error):
     elif message.startswith('Invalid form token'):
         message = 'The form expired. Re-enter the amount and save it again.'
     flash(message, 'error')
+    if general:
+        return redirect(url_for('general_expenses'), code=303)
     return redirect(url_for('event_page', eid=request.view_args['eid'], tab=tab), code=303)
 
 @app.context_processor
@@ -368,6 +378,12 @@ def dashboard():
     month = current.strftime('%Y-%m')
     events = filtered(load_events(), by_date=False)
     selected_month = request.args.get('month') or month
+    try:
+        month_start = date.fromisoformat(selected_month+'-01')
+    except ValueError:
+        month_start = current.replace(day=1)
+    selected_month = month_start.strftime('%Y-%m')
+    month_end = month_start.replace(day=calendar.monthrange(month_start.year,month_start.month)[1])
     period = [e for e in events if e['start'].startswith(selected_month)]
     windows = {'30':'Next 30 days', '60':'Next 60 days', '90':'Next 90 days', 'all':'All upcoming'}
     window = request.args.get('window','30')
@@ -397,8 +413,11 @@ def dashboard():
                          t['income'], t['expense']) for event, t in upcoming_totals)
     selected_ids = {event['id'] for event in events}
     alerts = [(event, reason) for event, reason in outstanding_events() if event['id'] in selected_ids]
+    overhead = db().execute('SELECT COALESCE(SUM(amount),0) FROM general_expenses WHERE substr(paid_on,1,7)=?',
+                            (selected_month,)).fetchone()[0]
     return render_template('main.html', page='dashboard', summary=summary, upcoming=upcoming_totals, actual=actual,
-                           month=selected_month, windows=windows, window=window, alerts=alerts, chart_groups=chart_groups,
+                           month=selected_month, overhead=overhead, overhead_dates={'from':month_start.isoformat(),'to':month_end.isoformat()},
+                           windows=windows, window=window, alerts=alerts, chart_groups=chart_groups,
                            planned_count=sum(summary['planned'] for _, summary in upcoming_totals), totals=totals)
 
 @app.get('/calendar')
@@ -790,6 +809,56 @@ def event_report(eid):
                      download_name=f'defected-studio-event-{eid}.pdf')
 
 
+def filtered_general_expenses(start='', end='', category='', method=''):
+    return db().execute('''
+        SELECT general_expenses.*, files.name AS filename
+        FROM general_expenses LEFT JOIN files ON files.id=general_expenses.file_id
+        WHERE paid_on BETWEEN ? AND ? AND (?='' OR category=?) AND (?='' OR method=?)
+        ORDER BY paid_on DESC, general_expenses.id DESC
+    ''', (start or '', end or '9999', category, category, method, method)).fetchall()
+
+
+@app.route('/general-expenses', methods=['GET','POST'])
+def general_expenses():
+    con = db()
+    if request.method == 'POST':
+        ensure_editor()
+        with con:
+            con.execute('BEGIN IMMEDIATE')
+            item_id = field('id')
+            old = con.execute('SELECT * FROM general_expenses WHERE id=?',(item_id,)).fetchone() if item_id else None
+            if item_id and not old:
+                abort(404)
+            category = choice('category', [row[0] for row in con.execute('SELECT name FROM categories')])
+            method = field('method')
+            if method and method not in expense_methods:
+                abort(400, 'Choose Cash or EFT for the payment.')
+            values = (iso('paid_on'), field('title',True), category, rand_amount(), method, field('payee'), field('notes'))
+            attachment_id = upload(None)
+            if old:
+                con.execute('''UPDATE general_expenses SET paid_on=?, title=?, category=?, amount=?,
+                               method=?, payee=?, notes=?, file_id=? WHERE id=?''',
+                            (*values, attachment_id or old['file_id'], old['id']))
+                if attachment_id and old['file_id']:
+                    con.execute('DELETE FROM files WHERE id=? AND event IS NULL', (old['file_id'],))
+            else:
+                con.execute('''INSERT INTO general_expenses(paid_on,title,category,amount,method,payee,notes,file_id)
+                               VALUES (?,?,?,?,?,?,?,?)''', (*values, attachment_id))
+        flash('General expense saved.', 'success')
+        return redirect(url_for('general_expenses'), code=303)
+    day = today()
+    first = day.replace(day=1)
+    last = day.replace(day=calendar.monthrange(day.year,day.month)[1])
+    start = request.args.get('from',first.isoformat())
+    end = request.args.get('to',last.isoformat())
+    category = request.args.get('category','')
+    method = request.args.get('method','')
+    expenses = filtered_general_expenses(start,end,category,method)
+    return render_template('main.html', page='general_expenses', expenses=expenses,
+                           expense_total=sum(row['amount'] for row in expenses),
+                           expense_filters={'from':start,'to':end,'category':category,'method':method})
+
+
 @app.get('/reports')
 def reports():
     transaction = request.args.get('view') == 'transactions'
@@ -800,7 +869,15 @@ def reports():
                 (not request.args.get('category') or r['category']==request.args['category']) and
                 (not request.args.get('method') or r['method']==request.args['method']) and
                 (not transaction or (r['date'] and request.args.get('from','') <= r['date'] <= (request.args.get('to') or '9999')))]
-    if not transaction:
+    pdf_stats = None
+    if view=='general':
+        args = request.args
+        general = filtered_general_expenses(args.get('from',''),args.get('to',''),args.get('category',''),args.get('method',''))
+        headers = ['Date','Title','Category','Supplier','Payment method','Notes','Supporting file','Amount (ZAR)']
+        rows = [[r['paid_on'],r['title'],r['category'],r['payee'],r['method'],r['notes'],r['filename'] or '',
+                 str(Decimal(r['amount'])/100)] for r in general]
+        pdf_stats = [('General expenses paid',money(sum(r['amount'] for r in general)))]
+    elif not transaction:
         if view=='upcoming':
             events = [e for e in events if e['end'] >= today().isoformat() and e['status'] not in ('Completed','Cancelled')]
         if view=='past':
@@ -824,14 +901,15 @@ def reports():
         from report_pdf import generate_report
 
         title = {'events': 'Event performance', 'past': 'Past events',
-                 'upcoming': 'Upcoming events', 'transactions': 'Transactions'}.get(view, 'Event performance')
+                 'upcoming': 'Upcoming events', 'transactions': 'Transactions', 'general':'General expenses'}.get(view, 'Event performance')
         args = request.args
         period = f"Period: {args.get('from') or 'Any start date'} to {args.get('to') or 'Any end date'}"
         selection = [f"{label}: {args[key]}" for key, label in (
             ('organizer','Organizer'), ('type','Event type'), ('status','Status'),
-            ('category','Category'), ('method','Payment method')) if args.get(key)]
+            ('category','Category'), ('method','Payment method'))
+            if args.get(key) and (view!='general' or key in ('category','method'))]
         document = generate_report(title, headers, rows, '  |  '.join([period, *selection]),
-                                   today().strftime('%d %b %Y'))
+                                   today().strftime('%d %b %Y'), stats=pdf_stats)
         return send_file(document, mimetype='application/pdf', as_attachment=True,
                          download_name=f'defected-studio-{title.lower().replace(" ", "-")}.pdf')
     if request.args.get('export') == 'csv':

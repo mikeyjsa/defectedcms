@@ -50,6 +50,12 @@ volume unless the host supplies a stable environment secret.
   Quotes, receipts, invoices, and proof of payment can accompany either entry.
   Completed events can be financially closed or reopened. Cloning copies event
   details and optionally predictions, with fresh transaction and attachment state.
+- General Expenses records venue overhead such as maintenance and setup
+  outside individual events. It stores payment date, amount, category, payment
+  method, supplier, notes, and an optional invoice or receipt. Managers and
+  owners can add or edit records. Viewers can read and export them. The dashboard
+  shows a venue-wide monthly total separately from event financials. The tab
+  supports date, category, and method filters with CSV and branded PDF exports.
 - Reports support filters, CSV export, and branded landscape PDFs. The PDF
   carries the studio logo, report filters, totals, paginated details, and date.
   Each event also offers its own PDF with event metadata, financial totals,

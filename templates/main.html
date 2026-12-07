@@ -29,7 +29,7 @@
 {% if key!='team' or g.user.role=='Admin' %}<a href="{{ href }}" class="{{ 'active' if page==key or key=='calendar' and page in ('event','new') }}"><span aria-hidden="true">{{ icon }}</span>{{ label }}</a>{% endif %}{% endfor %}</nav>
 <div class="profile"><span class="avatar">{{ g.user.email[0]|upper }}</span><div><strong>{{ g.user.email.split('@')[0] }}</strong><small>{{ g.user.role }}</small></div><form action="/logout" method="post">{{ hidden() }}<button class="signout" aria-label="Sign out" title="Sign out">↪</button></form></div></aside>
 <main><header class="top"><span>Studio management <b>/</b> {{ titles[page] }}</span><span class="timezone">Cape Town · ZAR</span></header><div class="content">
-<div class="page-head"><div><h1>{{ titles[page] }}</h1>
+<div class="page-head {{ 'studio-hero' if page=='dashboard' }}"><div><h1>{{ titles[page] }}</h1>
 {% if page=='dashboard' %}<p>Event forecasts and financial performance at a glance.</p>{% elif page=='calendar' %}<p>Plan and manage your studio events.</p>{% elif page=='reports' %}<p>Review event performance and export your financial records.</p>{% elif page=='event' %}<p>{{ e.start|day }} · {{ e.type }} · {{ e.organizer }}{% if e.client %} · Client: {{ e.client }}{% endif %}</p>{% endif %}</div>
 {% if editable and page in ('dashboard','calendar') %}<a class="button primary" href="/events/new">＋ Add event</a>{% endif %}
 {% if page=='event' %}<div class="actions"><span class="badge {{ e.status|lower }}">{{ 'Financially closed' if e.closed else e.status }}</span><a class="button" href="{{ url_for('event_report',eid=e.id) }}">Download event PDF</a></div>{% endif %}</div>
@@ -39,6 +39,21 @@
 {{ input('month','Actuals month',month,'month') }}{{ select('organizer','Organizer',organizers,request.args.get('organizer'),'All organizers') }}<button>Apply</button></form>
 <section><div class="section-head"><h2>Upcoming forecast</h2><span>{{ planned_count }} of {{ upcoming|length }} events fully budgeted</span></div>
 <div class="metrics">{% for key,label,icon in [('forecast_income','Expected income','↗'),('forecast_expense','Budgeted expenses','↘'),('projected','Projected profit','◈')] %}<article><span class="metric-icon">{{ icon }}</span><p>{{ label }}</p><strong>{{ summary[key]|money }}</strong>{% if key=='projected' %}<small>Fully budgeted events only</small>{% endif %}</article>{% endfor %}</div></section>
+<section class="panel cash-chart" data-cash-chart>
+<div class="panel-head"><div><h2>Forecast vs. cash so far</h2><small>{{ windows[window] }} · Upcoming events</small></div>
+{% if upcoming %}<label class="chart-selector" hidden>View event<select data-chart-select>{% for name, _, _, _, _ in chart_groups %}<option value="{{ loop.index0 }}">{{ name }}</option>{% endfor %}</select></label>{% endif %}</div>
+{% if upcoming %}
+{% for name,predicted_income,predicted_expense,received,paid in chart_groups %}
+{% set scale=[predicted_income or 0,predicted_expense or 0,received,paid,1]|max %}
+<div class="chart-bars" data-chart-group="{{ loop.index0 }}" {% if not loop.first %}hidden{% endif %}>
+{% for label,predicted,actual in [('Income',predicted_income,received),('Expenses',predicted_expense,paid)] %}
+<div class="chart-category"><h3>{{ label }}</h3>
+{% for caption,amount,kind in [('Predicted',predicted,'prediction'),('Recorded',actual,'recorded')] %}
+<div class="chart-row"><span>{{ caption }}</span>{% if amount is not none %}<meter class="{{ kind }}" min="0" max="{{ scale }}" value="{{ amount }}" aria-label="{{ caption }} {{ label|lower }}: {{ amount|money }}">{{ amount|money }}</meter>{% else %}<span class="missing-bar" aria-hidden="true"></span>{% endif %}<strong>{{ amount|money }}</strong></div>
+{% endfor %}</div>{% endfor %}</div>
+{% endfor %}
+{% else %}<p class="empty">Add an event to compare its forecast with money received and paid.</p>{% endif %}
+</section>
 <section><div class="section-head"><h2>Actual performance</h2><span>Past and closed events in this period</span></div>
 <div class="metrics">{% for key,label,icon in [('income','Recorded turnover','↗'),('expense','Recorded expenses','↘'),('profit','Actual profit','◈')] %}<article><span class="metric-icon pale">{{ icon }}</span><p>{{ label }}</p><strong>{{ summary[key]|money }}</strong>{% if key=='profit' and summary.income %}<small>{{ '%.1f'|format(summary.profit/summary.income*100) }}% margin</small>{% endif %}</article>{% endfor %}</div></section>
 <section class="panel"><div class="panel-head"><h2>Upcoming events <small>{{ windows[window] }}</small></h2><a href="/calendar">View calendar →</a></div>

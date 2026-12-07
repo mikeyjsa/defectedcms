@@ -10,3 +10,14 @@ document.querySelectorAll('input[name=start]').forEach(start => {
     if (!end.value || end.value < start.value) end.value = start.value;
   });
 });
+document.querySelectorAll('[data-cash-chart]').forEach(chart => {
+  const select = chart.querySelector('[data-chart-select]');
+  if (!select) return;
+  const groups = chart.querySelectorAll('[data-chart-group]');
+  const showSelection = () => {
+    groups.forEach(group => { group.hidden = group.dataset.chartGroup !== select.value; });
+  };
+  select.closest('label').hidden = false;
+  select.addEventListener('change', showSelection);
+  showSelection();
+});

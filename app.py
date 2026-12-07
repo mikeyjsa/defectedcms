@@ -325,10 +325,16 @@ def dashboard():
         'projected': forecast_sum('projected', 'planned'),
     }
     summary.update({key: sum(totals(event)[key] for event in actual) for key in ('income','expense','profit')})
+    chart_groups = [('All events in forecast period', summary['forecast_income'], summary['forecast_expense'],
+                     sum(t['income'] for _, t in upcoming_totals), sum(t['expense'] for _, t in upcoming_totals))]
+    chart_groups.extend((event['name'],
+                         t['forecast_income'] if t['has_income_forecast'] else None,
+                         t['forecast_expense'] if t['has_expense_forecast'] else None,
+                         t['income'], t['expense']) for event, t in upcoming_totals)
     selected_ids = {event['id'] for event in events}
     alerts = [(event, reason) for event, reason in outstanding_events() if event['id'] in selected_ids]
     return render_template('main.html', page='dashboard', summary=summary, upcoming=upcoming_totals, actual=actual,
-                           month=selected_month, windows=windows, window=window, alerts=alerts,
+                           month=selected_month, windows=windows, window=window, alerts=alerts, chart_groups=chart_groups,
                            planned_count=sum(summary['planned'] for _, summary in upcoming_totals), totals=totals)
 
 @app.get('/calendar')

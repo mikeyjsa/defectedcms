@@ -22,6 +22,9 @@ volume unless the host supplies a stable environment secret.
   controls completed-event actuals. The upcoming list shows the forecast and
   amounts received or paid so far for each event. Missing forecasts display as
   blanks, and the projected profit total includes fully budgeted events only.
+  A responsive chart compares forecast and recorded cash for the same upcoming
+  events. Its event selector switches from the period total to an individual
+  event, and the chart distinguishes missing projections from amounts of zero.
 - The calendar supports month navigation and event creation on a selected date.
   Events hold event type, times, status, organizer, optional client, attendance,
   social links, music style, notes, a private event image, and event documents.

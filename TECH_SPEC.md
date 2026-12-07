@@ -1,0 +1,56 @@
+# Defected Studio management system
+
+## Application and data
+
+Flask renders responsive pages and runs under Gunicorn on Railway. The service
+uses a single replica and a persistent volume mounted at `/data`. SQLite
+stores accounts, invitations, events, financial entries, messages, to-dos,
+reminders, audit activity, and uploaded files. The app refuses to start on
+Railway without a bound volume. Git tracks app code and public brand assets.
+Production data stays on the volume during normal redeploys.
+
+Use `flask --app app backup-db` from Railway SSH for a consistent SQLite
+snapshot. The snapshot includes all uploads. Keep an off-volume copy or enable
+Railway volume backups. The saved session key remains on the same persistent
+volume unless the host supplies a stable environment secret.
+
+## Workflow
+
+- The dashboard opens first. It shows forecasts, actuals, upcoming events,
+  forecast variance, and events that need financial attention.
+- The calendar supports month navigation and event creation on a selected date.
+  Events hold event type, times, status, organizer, optional client, attendance,
+  social links, music style, notes, a private event image, and event documents.
+  Organizers include Venue Defected Studio, WET Productions, and We Techno
+  Productions PTY. Existing combined organizer values survive updates.
+- Income and Expenses each show predicted and actual entries. Actual entries
+  can reference a prediction, including multiple payments against one estimate.
+  Income supports EFT, Cash, and Yoco. Expense categories are configurable.
+  Quotes, receipts, invoices, and proof of payment can accompany either entry.
+  Completed events can be financially closed or reopened. Cloning copies event
+  details and optionally predictions, with fresh transaction and attachment state.
+- Reports support filters, CSV export, and branded landscape PDFs. The PDF
+  carries the studio logo, report filters, totals, paginated details, and date.
+  Each event also offers its own PDF with event metadata, financial totals,
+  individual income and expense entries, and supporting file names. File
+  contents stay accessible through the authenticated app.
+- Documents is a shared venue library for licences, reference documents, and
+  images. All signed-in users can view or download files. Owners and Managers
+  can upload PDF, JPEG, PNG, GIF, or WebP files up to 10 MB each.
+- The fixed bottom-right messenger bubble opens the Studio inbox. Team members
+  can send direct messages, assign a to-do or dated reminder, mark their own
+  items read or complete, and see outstanding event alerts. Reminders and alerts
+  are in-app. Event alerts cover missing forecasts, projected loss, and overdue
+  financial review. The bubble shows open inbox items and event alerts.
+
+## Access and interface
+
+Owner accounts manage team invitations and access. Managers can edit studio
+records. Viewers have read access and can use the inbox. Files, documents,
+reports, and messages require sign-in, and messages are visible only to sender
+and recipient. Passwords are hashed. Forms use CSRF tokens, sign-in attempts
+are rate limited, and Railway uses HTTPS-only session cookies.
+
+The interface uses Defected Studio's logo, charcoal, off-white, and orange.
+Tablet and phone layouts use compact navigation, touch-sized primary controls,
+scrolling data tables and calendar grids, and a fixed messenger button.

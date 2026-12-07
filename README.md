@@ -55,3 +55,5 @@ It creates and checks a consistent SQLite snapshot without stopping the app.
 The snapshot includes uploads because they are stored in SQLite. A snapshot
 on the same volume survives a normal redeploy. Keep a copy outside Railway or
 enable Railway volume backups as well to protect against volume deletion.
+
+See [the technical spec](TECH_SPEC.md) for workflows, permissions, and storage.

@@ -63,6 +63,11 @@ def db():
         CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, event INTEGER, name TEXT, data BLOB);
         CREATE TABLE IF NOT EXISTS categories(name TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS inbox(
+            id INTEGER PRIMARY KEY, sender INTEGER NOT NULL, recipient INTEGER NOT NULL,
+            kind TEXT NOT NULL, body TEXT NOT NULL, due TEXT, created TEXT NOT NULL, done INTEGER DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS inbox_recipient ON inbox(recipient,done);
         CREATE TABLE IF NOT EXISTS audit(event INTEGER, actor TEXT, action TEXT, at TEXT);
         INSERT OR IGNORE INTO categories VALUES ('Staff'),('Stock'),('Talent'),('Production'),('Marketing'),('Security'),('Venue'),('Other');
         """)
@@ -91,7 +96,8 @@ def guard():
 
 @app.context_processor
 def context():
-    return dict(types=types, organizers=organizers, statuses=statuses, methods=methods,
+    return dict(inbox_count=inbox_count() if g.user else 0,
+                alert_count=len(outstanding_events()) if g.user else 0, types=types, organizers=organizers, statuses=statuses, methods=methods,
                 legacy_organizer=legacy_organizer, categories=[r[0] for r in db().execute('SELECT name FROM categories ORDER BY name')],
                 editable=bool(g.user and g.user['role'] != 'Viewer'), today=today().isoformat())
 
@@ -498,6 +504,112 @@ def event_page(eid):
     return render_template('main.html', page='event', e=e, tab=tab, t=totals(e), files=files, history=history,
                            predictions={r['id']: r for r in e['entries'] if r['kind'].startswith('forecast_')})
 
+@app.get('/documents/<int:fid>/view')
+def view_document(fid):
+    row = db().execute('SELECT name,data FROM files WHERE id=? AND event=0', (fid,)).fetchone()
+    if not row:
+        abort(404)
+    mime = image_type(row['data']) or 'application/pdf'
+    return send_file(io.BytesIO(row['data']), mimetype=mime, download_name=row['name'])
+
+
+@app.route('/documents', methods=['GET','POST'])
+def documents():
+    if request.method == 'POST':
+        ensure_editor()
+        with db():
+            upload(0, required=True)
+        return redirect(url_for('documents'))
+    records = db().execute('SELECT id,name FROM files WHERE event=0 ORDER BY id DESC').fetchall()
+    return render_template('main.html', page='documents', documents=records)
+
+
+def outstanding_events():
+    day = today().isoformat()
+    alerts = []
+    for event in load_events():
+        if event['status'] == 'Cancelled' or event['closed']:
+            continue
+        summary = totals(event)
+        if event['status'] == 'Completed' or event['end'][:10] < day:
+            alerts.append((event, 'Financial review due'))
+        elif not summary['planned']:
+            alerts.append((event, 'Missing forecast'))
+        elif summary['projected'] < 0:
+            alerts.append((event, 'Projected loss'))
+    return sorted(alerts, key=lambda row: row[0]['start'])
+
+
+def inbox_count():
+    return db().execute('SELECT count(*) FROM inbox WHERE recipient=? AND done=0',
+                        (g.user['id'],)).fetchone()[0]
+
+
+@app.route('/inbox', methods=['GET','POST'])
+def inbox():
+    con = db()
+    user_id = g.user['id']
+    if request.method == 'POST':
+        action = choice('action', ['send', 'complete', 'reopen'])
+        with con:
+            if action == 'send':
+                kind = choice('kind', ['Message','To-do','Reminder'])
+                due = iso('due') if field('due') else None
+                recipient = con.execute('SELECT id FROM users WHERE id=? AND active=1',
+                                        (field('recipient', True),)).fetchone()
+                if not recipient or (kind == 'Reminder' and not due):
+                    abort(400, 'Choose an active recipient and a date for reminders.')
+                con.execute('INSERT INTO inbox(sender,recipient,kind,body,due,created) VALUES (?,?,?,?,?,?)',
+                            (user_id,recipient['id'],kind,field('body',True),due,today().isoformat()))
+            else:
+                con.execute('UPDATE inbox SET done=? WHERE id=? AND recipient=?',
+                            (int(action == 'complete'), field('id', True), user_id))
+        return redirect(url_for('inbox'))
+    people = con.execute('SELECT id,email FROM users WHERE active=1 ORDER BY email').fetchall()
+    received = con.execute('SELECT inbox.*, users.email FROM inbox JOIN users ON users.id=inbox.sender '
+                           'WHERE recipient=? ORDER BY done, id DESC', (user_id,)).fetchall()
+    sent = con.execute('SELECT inbox.*, users.email FROM inbox JOIN users ON users.id=inbox.recipient '
+                       'WHERE sender=? AND recipient!=? ORDER BY id DESC', (user_id,user_id)).fetchall()
+    return render_template('main.html', page='inbox', people=people, received=received, sent=sent,
+                           alerts=outstanding_events())
+
+
+@app.get('/events/<int:eid>/report.pdf')
+def event_report(eid):
+    from report_pdf import generate_report
+
+    event = event_by_id(eid)
+    totals_of_event = totals(event)
+    kinds = {'forecast_income':'Predicted income','forecast_expense':'Predicted expense',
+             'income':'Actual income','expense':'Actual expense'}
+    files = {row['id']: row['name'] for row in db().execute('SELECT id,name FROM files WHERE event=?', (eid,))}
+    headers = ['Type','Description','Category or source','Payment method','Reference','Date','Supporting file','Amount (ZAR)']
+    rows = [[kinds[row['kind']],row['name'],row['category'] or row.get('payee',''),row['method'],
+             row['reference'],row['date'],files.get(row.get('file'),''),str(Decimal(row['amount'])/100)]
+            for row in sorted(event['entries'], key=lambda row: (list(kinds).index(row['kind']),row['date']))]
+    stat_keys = [('Predicted income','forecast_income'),('Predicted expenses','forecast_expense'),
+                 ('Projected profit','projected'),('Actual income','income'),
+                 ('Actual expenses','expense'),('Actual profit','profit')]
+    present = {row['kind'] for row in event['entries']}
+    stats = []
+    for label, key in stat_keys:
+        missing = (key.startswith('forecast_') and key not in present) or (key == 'projected' and not totals_of_event['planned'])
+        stats.append((label, '—' if missing else money(totals_of_event[key])))
+    metadata = [event['name'], f"{event['start'].replace('T', ' ')} to {event['end'].replace('T', ' ')}",
+                event['type'], event['status'], event['organizer']]
+    for label, key in [('Client','client'),('Expected crowd','expected'),('Actual attendance','attendance'),
+                       ('Music style','music'),('Social media','social'),('Notes','notes')]:
+        if event.get(key):
+            metadata.append(f"{label}: {event[key]}")
+    supporting = [files[fid] for fid in event.get('documents',[]) if fid in files]
+    if supporting:
+        metadata.append('Event documents: '+', '.join(supporting))
+    pdf = generate_report('Event financial report', headers, rows, '  |  '.join(metadata),
+                          today().strftime('%d %b %Y'), stats=stats)
+    return send_file(pdf, mimetype='application/pdf', as_attachment=True,
+                     download_name=f'defected-studio-event-{eid}.pdf')
+
+
 @app.get('/reports')
 def reports():
     transaction = request.args.get('view') == 'transactions'
@@ -528,6 +640,20 @@ def reports():
         headers = ['Event','Date','Type','Description','Category','Payment method','Reference','Amount (ZAR)']
         rows = sorted([[e['name'],r['date'],r['kind'].title(),r['name'],r['category'],r['method'],r['reference'],
                         str(Decimal(r['amount'])/100)] for e in events for r in lines(e)], key=lambda r:r[1], reverse=True)
+    if request.args.get('export') == 'pdf':
+        from report_pdf import generate_report
+
+        title = {'events': 'Event performance', 'past': 'Past events',
+                 'upcoming': 'Upcoming events', 'transactions': 'Transactions'}.get(view, 'Event performance')
+        args = request.args
+        period = f"Period: {args.get('from') or 'Any start date'} to {args.get('to') or 'Any end date'}"
+        selection = [f"{label}: {args[key]}" for key, label in (
+            ('organizer','Organizer'), ('type','Event type'), ('status','Status'),
+            ('category','Category'), ('method','Payment method')) if args.get(key)]
+        document = generate_report(title, headers, rows, '  |  '.join([period, *selection]),
+                                   today().strftime('%d %b %Y'))
+        return send_file(document, mimetype='application/pdf', as_attachment=True,
+                         download_name=f'defected-studio-{title.lower().replace(" ", "-")}.pdf')
     if request.args.get('export') == 'csv':
         out = io.StringIO()
         writer = csv.writer(out)
@@ -536,5 +662,5 @@ def reports():
             writer.writerow(["'"+v if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@')) and not v.replace('.', '', 1).lstrip('-').isdigit() else v for v in row])
         return send_file(io.BytesIO(out.getvalue().encode('utf-8-sig')), mimetype='text/csv', as_attachment=True, download_name='defected-studio-report.csv')
     params = request.args.to_dict()
-    params['export']='csv'
+    params.pop('export', None)
     return render_template('main.html', page='reports', headers=headers, rows=rows, params=params, view=view)

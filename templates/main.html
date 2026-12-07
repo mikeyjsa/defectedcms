@@ -22,17 +22,17 @@
 {% endif %}
 <label>Invoice, quote, receipt or proof of payment<input name="attachment" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label>
 </div><button class="primary">{{ 'Save changes' if row else 'Add entry' }}</button></form>{% endmacro %}
-{% set titles={'dashboard':'Dashboard','calendar':'Calendar','new':'New event','event':e.name if e is defined else '', 'reports':'Reports','team':'Team settings'} %}
+{% set titles={'dashboard':'Dashboard','calendar':'Calendar','new':'New event','event':e.name if e is defined else '', 'reports':'Reports','team':'Team settings','inbox':'Studio inbox','documents':'Documents'} %}
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ titles[page] }} · Defected Studio</title><link rel="stylesheet" href="/static/style.css"><link rel="icon" href="/static/logo.png"></head>
 <body><aside class="sidebar"><a href="/" class="brand"><img src="/static/logo.png" alt="Defected Studio"></a><nav aria-label="Main navigation">
-{% for key,href,label,icon in [('dashboard','/','Dashboard','◫'),('calendar','/calendar','Calendar','▦'),('reports','/reports','Reports','▤'),('team','/team','Team settings','⚙')] %}
+{% for key,href,label,icon in [('dashboard','/','Dashboard','◫'),('calendar','/calendar','Calendar','▦'),('reports','/reports','Reports','▤'),('documents','/documents','Documents','▱'),('team','/team','Team settings','⚙')] %}
 {% if key!='team' or g.user.role=='Admin' %}<a href="{{ href }}" class="{{ 'active' if page==key or key=='calendar' and page in ('event','new') }}"><span aria-hidden="true">{{ icon }}</span>{{ label }}</a>{% endif %}{% endfor %}</nav>
 <div class="profile"><span class="avatar">{{ g.user.email[0]|upper }}</span><div><strong>{{ g.user.email.split('@')[0] }}</strong><small>{{ g.user.role }}</small></div><form action="/logout" method="post">{{ hidden() }}<button class="signout" aria-label="Sign out" title="Sign out">↪</button></form></div></aside>
 <main><header class="top"><span>Studio management <b>/</b> {{ titles[page] }}</span><span class="timezone">Cape Town · ZAR</span></header><div class="content">
 <div class="page-head"><div><h1>{{ titles[page] }}</h1>
 {% if page=='dashboard' %}<p>Event forecasts and financial performance at a glance.</p>{% elif page=='calendar' %}<p>Plan and manage your studio events.</p>{% elif page=='reports' %}<p>Review event performance and export your financial records.</p>{% elif page=='event' %}<p>{{ e.start|day }} · {{ e.type }} · {{ e.organizer }}{% if e.client %} · Client: {{ e.client }}{% endif %}</p>{% endif %}</div>
 {% if editable and page in ('dashboard','calendar') %}<a class="button primary" href="/events/new">＋ Add event</a>{% endif %}
-{% if page=='event' %}<span class="badge {{ e.status|lower }}">{{ 'Financially closed' if e.closed else e.status }}</span>{% endif %}</div>
+{% if page=='event' %}<div class="actions"><span class="badge {{ e.status|lower }}">{{ 'Financially closed' if e.closed else e.status }}</span><a class="button" href="{{ url_for('event_report',eid=e.id) }}">Download event PDF</a></div>{% endif %}</div>
 
 {% if page=='dashboard' %}
 <form class="filters" method="get">{{ input('month','Reporting month',month,'month') }}{{ select('organizer','Organizer',organizers,request.args.get('organizer'),'All organizers') }}<button>Apply</button></form>
@@ -81,8 +81,28 @@
 {{ input('from','From',request.args.get('from',''),'date') }}{{ input('to','To',request.args.get('to',''),'date') }}
 {{ select('organizer','Organizer',organizers,request.args.get('organizer'),'All organizers') }}{{ select('type','Event type',types,request.args.get('type'),'All types') }}{{ select('status','Status',statuses,request.args.get('status'),'All statuses') }}
 {{ select('category','Expense category',categories,request.args.get('category'),'All categories') }}{{ select('method','Payment method',methods,request.args.get('method'),'All methods') }}<button class="primary">Run report</button></form></section>
-<section class="panel"><div class="panel-head"><h2>Report results <small>{{ rows|length }} rows · ZAR</small></h2><div class="actions"><a class="button" href="{{ url_for('reports',**params) }}">Export CSV</a><button type="button" data-print>Print / PDF</button></div></div>
+<section class="panel"><div class="panel-head"><h2>Report results <small>{{ rows|length }} rows · ZAR</small></h2><div class="actions"><a class="button" href="{{ url_for('reports',export='csv',**params) }}">Export CSV</a><a class="button primary" href="{{ url_for('reports',export='pdf',**params) }}">Download PDF</a></div></div>
 <div class="scroll report-table"><table><thead><tr>{% for heading in headers %}<th>{{ heading }}</th>{% endfor %}</tr></thead><tbody>{% for row in rows %}<tr>{% for cell in row %}<td>{{ cell or '—' }}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ headers|length }}" class="empty">No records match your filters.</td></tr>{% endfor %}</tbody></table></div></section>
+
+{% elif page=='documents' %}
+<section class="panel pad"><h2>Shared venue documents</h2>
+{% for item in documents %}<div class="transaction"><strong>{{ item.name }}</strong><div class="actions"><a class="button" href="{{ url_for('view_document',fid=item.id) }}">View</a><a class="button" href="{{ url_for('attachment',fid=item.id) }}">Download</a></div></div>
+{% else %}<p class="empty">No shared documents yet.</p>{% endfor %}
+{% if editable %}<form method="post" enctype="multipart/form-data">{{ hidden() }}<label>Upload a shared document or image<input type="file" name="attachment" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf" required></label><button class="primary">Upload document</button></form>{% endif %}
+</section>
+
+{% elif page=='inbox' %}
+<div class="dashboard-bottom"><section class="panel pad"><h2>Inbox</h2>
+{% for item in received %}<div class="transaction inbox-item"><div><span class="badge">{{ item.kind }}</span><small>From {{ item.email }} · {{ item.created|day }}</small><p>{{ item.body }}</p>
+{% if item.due %}<small class="{{ 'negative' if item.due<=today and not item.done }}">Due {{ item.due|day }}</small>{% endif %}</div>
+<form method="post">{{ hidden('reopen' if item.done else 'complete') }}<input type="hidden" name="id" value="{{ item.id }}"><button>{{ 'Reopen' if item.done else ('Mark read' if item.kind=='Message' else 'Mark complete') }}</button></form></div>
+{% else %}<p class="empty">Your inbox is empty.</p>{% endfor %}
+</section><section class="panel pad"><h2>Send to the team</h2><form method="post">{{ hidden('send') }}
+<label>Recipient<select name="recipient">{% for person in people %}<option value="{{ person.id }}">{{ 'Myself' if person.id==g.user.id else person.email }}</option>{% endfor %}</select></label>
+{{ select('kind','Type',['Message','To-do','Reminder']) }}{{ input('due','Due date (required for reminders)','','date') }}
+<label>Message or task<textarea name="body" rows="4" maxlength="3000" required></textarea></label><button class="primary">Send</button></form></section></div>
+<section class="panel pad"><h2>Outstanding event alerts</h2>{% for event,reason in alerts %}<a class="alert" href="{{ url_for('event_page',eid=event.id) }}"><strong>{{ event.name }}</strong><small>{{ reason }} · {{ event.start|day }}</small></a>{% else %}<p class="empty">No outstanding event alerts.</p>{% endfor %}</section>
+<section class="panel pad"><h2>Sent</h2>{% for item in sent %}<div class="transaction inbox-item"><div><strong>{{ item.kind }} to {{ item.email }}</strong><p>{{ item.body }}</p>{% if item.due %}<small>Due {{ item.due|day }}</small>{% endif %}</div><span class="badge">{{ ('Read' if item.kind=='Message' else 'Complete') if item.done else 'Open' }}</span></div>{% else %}<p class="empty">Nothing sent yet.</p>{% endfor %}</section>
 
 {% elif page=='team' %}
 <section class="panel pad"><h2>Invite a teammate</h2><p>Copy the invitation link and share it privately. It expires in three days.</p>
@@ -90,4 +110,6 @@
 <section class="panel pad"><h2>Team access</h2>{% for user in users %}<div class="transaction"><strong>{{ user.email }}</strong>{% if user.role=='Admin' %}<span class="badge">Owner / Admin</span>{% else %}<form method="post" class="filters">{{ hidden('update') }}<input type="hidden" name="id" value="{{ user.id }}">{{ select('role','Role',['Manager','Viewer'],user.role) }}<label>Access<select name="active"><option value="1" {{ 'selected' if user.active }}>Active</option><option value="0" {{ 'selected' if not user.active }}>Disabled</option></select></label><button>Save</button></form>{% endif %}</div>{% endfor %}</section>
 <section class="panel pad"><h2>Expense categories</h2><p>{{ categories|join(' · ') }}</p><form method="post" class="filters">{{ hidden('category') }}{{ input('name','New category',required=true) }}<button>Add category</button></form></section>
 {% endif %}
-</div></main><script src="/static/studio.js" defer></script></body></html>
+</div></main><a class="inbox-bubble" href="{{ url_for('inbox') }}" aria-label="Studio inbox, {{ inbox_count }} open items and {{ alert_count }} event alerts" title="Messages, to-dos and alerts">
+<svg viewBox="0 0 24 24" width="23" height="23" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V7a2 2 0 0 1 2-2Z"/><path d="M7 10h10M7 14h7"/></svg>
+{% if inbox_count + alert_count %}<span>{{ inbox_count+alert_count }}</span>{% endif %}</a><script src="/static/studio.js" defer></script></body></html>

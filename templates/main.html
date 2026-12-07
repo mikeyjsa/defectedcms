@@ -6,10 +6,11 @@
 {{ input('start','Starts',e.start,'datetime-local',true) }}{{ input('end','Ends',e.end,'datetime-local',true) }}
 {{ select('organizer','Organizer',organizers+([legacy_organizer] if e.organizer==legacy_organizer else []),e.organizer) }}
 {{ input('client','Client name (optional)',e.client) }}{{ select('status','Status',statuses,e.status or 'Draft') }}
-{{ input('expected','Expected crowd',e.expected,'number') }}{{ input('attendance','Actual attendance',e.attendance,'number') }}
+{{ input('expected','Expected crowd',e.expected,'number') }}</div>
+<details class="optional-fields"><summary>Attendance, music, notes and image</summary><div class="fields">{{ input('attendance','Actual attendance',e.attendance,'number') }}
 {{ input('music','Music style',e.music) }}{{ input('social','Social media links',e.social) }}</div><label>Notes<textarea name="notes" rows="4">{{ e.notes }}</textarea></label>
 <label>Event image (optional)<input type="file" name="event_image" accept="image/png,image/jpeg,image/gif,image/webp"></label>
-{% if e.image %}<label class="checkbox"><input type="checkbox" name="remove_image"> Remove current image</label>{% endif %}
+{% if e.image %}<label class="checkbox"><input type="checkbox" name="remove_image"> Remove current image</label>{% endif %}</details>
 {% endmacro %}
 {% macro list_events(events, upcoming=false) %}<div class="scroll"><table><thead><tr><th>Event</th><th>Date</th><th>Status</th><th>{{ 'Projected profit' if upcoming else 'Recorded profit' }}</th></tr></thead><tbody>{% for item in events %}{% set x=totals(item) %}<tr><td><a class="event-link" href="{{ url_for('event_page',eid=item.id) }}">{{ item.name }}</a><small>{{ item.type }} · {{ item.organizer }}</small></td><td>{{ item.start|day }}</td><td><span class="badge {{ item.status|lower|replace(' ','-') }}">{{ item.status }}</span></td><td>{{ (x.projected if x.planned else none)|money if upcoming else x.profit|money }}</td></tr>{% else %}<tr><td colspan="4" class="empty">No events to show.</td></tr>{% endfor %}</tbody></table></div>{% endmacro %}
 {% macro entry_form(kind,row={},prediction={}) %}<form method="post" enctype="multipart/form-data" class="entry-form" action="{{ url_for('event_page',eid=e.id,tab=tab) }}">{{ hidden('inventory') }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="id" value="{{ row.id }}">
@@ -55,35 +56,7 @@
 {% if page=='event' %}<div class="actions"><span class="badge {{ e.status|lower|replace(' ','-') }}">{{ 'Financially closed' if e.closed else e.status }}</span><a class="button" href="{{ url_for('event_report',eid=e.id) }}">Download event PDF</a></div>{% endif %}</div>
 
 {% if page=='dashboard' %}
-<form class="filters" method="get"><label>Forecast period<select name="window">{% for key,label in windows.items() %}<option value="{{ key }}" {{ 'selected' if window==key }}>{{ label }}</option>{% endfor %}</select></label>
-{{ input('month','Actuals month',month,'month') }}{{ select('organizer','Organizer',organizers,request.args.get('organizer'),'All organizers') }}<button>Apply</button></form>
-<section><div class="section-head"><h2>Upcoming forecast</h2><span>{{ planned_count }} of {{ upcoming|length }} events fully budgeted</span></div>
-<div class="metrics">{% for key,label,icon in [('forecast_income','Expected income','↗'),('forecast_expense','Budgeted expenses','↘'),('projected','Projected profit','◈')] %}<article><span class="metric-icon">{{ icon }}</span><p>{{ label }}</p><strong>{{ summary[key]|money }}</strong>{% if key=='projected' %}<small>Fully budgeted events only</small>{% endif %}</article>{% endfor %}</div></section>
-<section class="panel cash-chart" data-cash-chart>
-<div class="panel-head"><div><h2>Forecast vs. cash so far</h2><small>{{ windows[window] }} · Upcoming events</small></div>
-{% if upcoming %}<label class="chart-selector" hidden>View event<select data-chart-select>{% for name, _, _, _, _ in chart_groups %}<option value="{{ loop.index0 }}">{{ name }}</option>{% endfor %}</select></label>{% endif %}</div>
-{% if upcoming %}
-{% for name,predicted_income,predicted_expense,received,paid in chart_groups %}
-{% set scale=[predicted_income or 0,predicted_expense or 0,received,paid,1]|max %}
-<div class="chart-bars" data-chart-group="{{ loop.index0 }}" {% if not loop.first %}hidden{% endif %}>
-{% for label,predicted,actual in [('Income',predicted_income,received),('Expenses',predicted_expense,paid)] %}
-<div class="chart-category"><h3>{{ label }}</h3>
-{% for caption,amount,kind in [('Predicted',predicted,'prediction'),('Recorded',actual,'recorded')] %}
-<div class="chart-row"><span>{{ caption }}</span>{% if amount is not none %}<meter class="{{ kind }}" min="0" max="{{ scale }}" value="{{ amount }}" aria-label="{{ caption }} {{ label|lower }}: {{ amount|money }}">{{ amount|money }}</meter>{% else %}<span class="missing-bar" aria-hidden="true"></span>{% endif %}<strong>{{ amount|money }}</strong></div>
-{% endfor %}</div>{% endfor %}</div>
-{% endfor %}
-{% else %}<p class="empty">Add an event to compare its forecast with money received and paid.</p>{% endif %}
-</section>
-<section><div class="section-head"><h2>Actual performance</h2><span>Past and closed events in this period</span></div>
-<div class="metrics">{% for key,label,icon in [('income','Recorded turnover','↗'),('expense','Recorded expenses','↘'),('profit','Actual profit','◈')] %}<article><span class="metric-icon pale">{{ icon }}</span><p>{{ label }}</p><strong>{{ summary[key]|money }}</strong>{% if key=='profit' and summary.income %}<small>{{ '%.1f'|format(summary.profit/summary.income*100) }}% margin</small>{% endif %}</article>{% endfor %}</div></section>
-<section class="panel"><div class="panel-head"><h2>General expenses paid <small>{{ month }} · Venue-wide</small></h2><div class="actions"><strong>{{ overhead|money }}</strong><a href="{{ url_for('general_expenses',**overhead_dates) }}">View general expenses →</a></div></div></section>
-<section class="panel"><div class="panel-head"><h2>Upcoming events <small>{{ windows[window] }}</small></h2><a href="/calendar">View calendar →</a></div>
-<div class="scroll"><table><thead><tr><th>Event</th><th>Date</th><th>Status</th><th>Expected income</th><th>Planned expenses</th><th>Projected profit</th><th>Income received</th><th>Expenses paid</th></tr></thead><tbody>
-{% for item,x in upcoming %}<tr><td><a class="event-link" href="{{ url_for('event_page',eid=item.id) }}">{{ item.name }}</a><small>{{ item.organizer }}{% if item.client %} · {{ item.client }}{% endif %}</small></td><td>{{ item.start|day }}</td><td><span class="badge {{ item.status|lower|replace(' ','-') }}">{{ item.status }}</span></td>
-<td>{{ (x.forecast_income if x.has_income_forecast else none)|money }}</td><td>{{ (x.forecast_expense if x.has_expense_forecast else none)|money }}</td><td>{{ (x.projected if x.planned else none)|money }}</td><td>{{ x.income|money }}</td><td>{{ x.expense|money }}</td></tr>
-{% else %}<tr><td colspan="8" class="empty">No upcoming events in this window.</td></tr>{% endfor %}</tbody></table></div></section>
-<section class="panel"><div class="panel-head"><h2>Needs attention</h2><a href="{{ url_for('inbox') }}">View all alerts →</a></div>{% for item,reason in alerts[:8] %}<a class="alert" href="/events/{{ item.id }}"><strong>{{ item.name }}</strong><small>{{ reason }}</small></a>{% else %}<p class="empty">Nothing needs attention.</p>{% endfor %}</section>
-<section class="panel"><div class="panel-head"><h2>Forecast vs. actual</h2><a href="/reports?view=past">View reports →</a></div><div class="scroll"><table><thead><tr><th>Event</th><th>Projected profit</th><th>Actual profit</th><th>Variance</th></tr></thead><tbody>{% for item in actual %}{% set x=totals(item) %}<tr><td><a href="/events/{{ item.id }}">{{ item.name }}</a></td><td>{{ (x.projected if x.planned else none)|money }}</td><td>{{ x.profit|money }}</td><td>{{ (x.profit-x.projected if x.planned else none)|money }}</td></tr>{% else %}<tr><td colspan="4" class="empty">No past events in this period.</td></tr>{% endfor %}</tbody></table></div></section>
+{% include 'dashboard.html' %}
 
 {% elif page=='calendar' %}
 <section class="panel"><div class="panel-head"><h2>{{ month.strftime('%B %Y') }}</h2><div class="actions"><a class="button" aria-label="Previous month" href="?month={{ previous.strftime('%Y-%m') }}">←</a><a class="button" href="/calendar">Today</a><a class="button" aria-label="Next month" href="?month={{ following.strftime('%Y-%m') }}">→</a></div></div>
@@ -95,7 +68,7 @@
 {% elif page=='new' %}<section class="panel pad"><form method="post" enctype="multipart/form-data">{{ hidden() }}{{ details(e) }}<div class="actions"><button class="primary">Create event</button><a class="button" href="/calendar">Cancel</a></div></form></section>
 
 {% elif page=='event' %}
-<nav class="tabs" aria-label="Event sections">{% for key,label in [('overview','Overview'),('details','Details'),('budget','Budget'),('expense','Expenses'),('income','Income'),('files','Files'),('history','History')] %}<a class="{{ 'selected' if tab==key }}" {% if tab==key %}aria-current="page"{% endif %} href="?tab={{ key }}">{{ label }}</a>{% endfor %}</nav>
+<nav class="tabs" aria-label="Event sections">{% for key,label in [('overview','Overview'),('income','Income'),('expense','Expenses'),('details','Details'),('files','Files')] %}<a class="{{ 'selected' if tab==key }}" {% if tab==key %}aria-current="page"{% endif %} href="?tab={{ key }}">{{ label }}</a>{% endfor %}</nav>
 {% if tab=='overview' %}{% include 'event_overview.html' %}
 {% elif tab=='details' %}<section class="panel pad">
 {% if e.image %}<img class="event-image" src="{{ url_for('event_image',eid=e.id) }}" alt="Image for {{ e.name }}">{% endif %}
@@ -103,11 +76,13 @@
 {% else %}<dl class="fields">{% for label,key in [('Starts','start'),('Ends','end'),('Client','client'),('Expected crowd','expected'),('Actual attendance','attendance'),('Music style','music'),('Social media','social'),('Notes','notes')] %}<div><dt>{{ label }}</dt><dd>{{ e[key] or '—' }}</dd></div>{% endfor %}</dl>{% endif %}</section>
 {% if editable %}<section class="panel pad"><h2>Event actions</h2><details><summary>Clone event</summary><form method="post">{{ hidden('clone') }}{{ input('date','New start date',today,'date',true) }}<label class="checkbox"><input type="checkbox" name="budget" checked> Copy budget</label><button>Clone as draft</button></form></details>
 {% if e.status=='Completed' %}<form method="post">{{ hidden('close') }}<button>{{ 'Reopen finances' if e.closed else 'Mark finances closed' }}</button></form>{% endif %}</section>{% endif %}
-{% elif tab in ('budget','expense','income') %}
+{% elif tab=='expense' %}{% include 'event_expenses.html' %}
+{% elif tab in ('budget','income') %}
 {% for category,message in get_flashed_messages(with_categories=true) %}<p class="payment-feedback {{ category }}" role="{{ 'alert' if category=='error' else 'status' }}">{{ message }}</p>{% endfor %}
-{% set kinds=['forecast_income','forecast_expense'] if tab=='budget' else (['forecast_expense'] if tab=='expense' else ['forecast_income','income']) %}
+{% set kinds=['forecast_income','forecast_expense'] if tab=='budget' else ['income','forecast_income'] %}
 {% if tab=='budget' %}<div class="metrics">{% for key,label in [('forecast_income','Expected income'),('forecast_expense','Budgeted expenses'),('projected','Projected profit')] %}<article><p>{{ label }}</p><strong>{{ (t[key] if key!='projected' or t.planned else none)|money }}</strong></article>{% endfor %}</div>{% endif %}
 {% for kind in kinds %}<section class="panel pad"><div class="section-head"><h2>{{ {'forecast_income':'Predicted income','forecast_expense':'Predicted expenses','income':'Actual income','expense':'Actual expenses'}[kind] }}</h2><strong>{{ t[kind]|money }}</strong></div>
+{% if editable and not e.closed %}<details class="add-entry" id="add-{{ kind }}"><summary>＋ Add {{ 'predicted' if kind.startswith('forecast_') else 'actual' }} {{ 'expense' if kind.endswith('expense') else 'income' }}</summary>{{ entry_form(kind) }}</details>{% endif %}
 {% for row in e.entries if row.kind==kind %}<div class="transaction"><div><strong>{{ row.name }}</strong>{% if row.description %}<p class="expense-note">{{ row.description }}</p>{% endif %}{% if row.quantity %}<small>{{ row.quantity }} × {{ row.unit_cost|money }}</small>{% endif %}<small>{{ [row.category,row.payee,row.method,row.reference,row.date]|select|join(' · ') }}</small>{% if row.forecast_id in predictions %}<small>Prediction: {{ predictions[row.forecast_id].name }} · {{ predictions[row.forecast_id].amount|money }}</small>{% endif %}
 {% if kind.startswith('forecast_') %}{% set linked=e.entries|selectattr('forecast_id','defined')|selectattr('forecast_id','equalto',row.id)|list %}{% if linked %}<small>Actual recorded: {{ linked|sum(attribute='amount')|money }} · Difference: {{ (linked|sum(attribute='amount')-row.amount)|money }}</small>{% endif %}{% endif %}
 {% if row.file %}<a href="/files/{{ row.file }}">{{ files[row.file] }}</a>{% endif %}</div><strong>{{ row.amount|money }}</strong>
@@ -115,34 +90,7 @@
 {% if kind=='forecast_income' %}<details><summary>Record actual</summary>{{ entry_form('income',prediction=row) }}</details>
 {% elif kind=='forecast_expense' and tab=='budget' %}<a class="button" href="?tab=expense#paid-{{ row.id }}">Record amount paid</a>{% endif %}
 {% endif %}</div>{% else %}<p class="empty">No entries yet.</p>{% endfor %}
-{% if editable and not e.closed %}<details class="add-entry"><summary>＋ Add {{ 'predicted' if kind.startswith('forecast_') else 'actual' }} {{ 'expense' if kind.endswith('expense') else 'income' }}</summary>{{ entry_form(kind) }}</details>{% endif %}</section>{% endfor %}
-{% if tab=='expense' %}
-<section class="panel pad actual-expenses"><div class="section-head"><h2>Actual expenses</h2><strong>{{ t.expense|money }}</strong></div>
-{% set payments=e.entries|selectattr('kind','equalto','expense')|list %}
-{% for estimate in predictions.values() if estimate.kind=='forecast_expense' %}
-{% set linked=payments|selectattr('forecast_id','defined')|selectattr('forecast_id','equalto',estimate.id)|list %}
-<div class="transaction actual-expense-row" id="paid-{{ estimate.id }}">
-<div><strong>{{ estimate.name }}</strong><small>{{ estimate.category }} · Predicted {{ estimate.amount|money }}</small>
-{% for payment in linked %}{% if payment.method %}<small>Paid by {{ payment.method }}</small>{% endif %}
-{% if payment.payment_notes %}<p class="expense-note">Payment notes: {{ payment.payment_notes }}</p>{% endif %}
-{% if payment.file %}<small><a href="{{ url_for('attachment',fid=payment.file) }}">{{ files[payment.file] }}</a></small>{% endif %}{% endfor %}</div>
-{% if editable and not e.closed and linked|length <= 1 %}
-<form method="post" enctype="multipart/form-data" class="paid-form" action="{{ url_for('event_page',eid=e.id,tab='expense') }}">{{ hidden('expense_paid') }}<input type="hidden" name="forecast_id" value="{{ estimate.id }}">
-<label>Final amount paid (ZAR)<input name="amount" type="text" inputmode="decimal" maxlength="24" value="{{ '%.2f'|format(linked[0].amount / 100) if linked else '' }}" required></label>
-{{ select('method','Paid by',expense_methods,linked[0].method if linked else '', 'Select a payment method') }}
-<label class="paid-notes">Payment notes<textarea name="payment_notes" rows="2" maxlength="3000">{{ linked[0].payment_notes if linked else '' }}</textarea></label>
-<button class="primary">{{ 'Update paid amount' if linked else 'Save paid amount' }}</button>
-<details><summary>Attach proof of payment</summary><label>Invoice or receipt<input name="attachment" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label></details></form>
-{% else %}<div><small>Final amount paid</small><strong>{{ (linked|sum(attribute='amount') if linked else none)|money }}</strong></div>{% endif %}
-{% if linked|length > 1 and editable and not e.closed %}<details><summary>Edit existing payments</summary>{% for payment in linked %}{{ entry_form('expense',payment) }}{% endfor %}</details>{% endif %}
-</div>
-{% else %}<p class="empty">Add a predicted expense above to record its final amount paid.</p>{% endfor %}
-{% set legacy=namespace(shown=false) %}
-{% for payment in payments if payment.forecast_id not in predictions %}
-{% if not legacy.shown %}<h3>Previously recorded expenses without a prediction</h3>{% set legacy.shown=true %}{% endif %}
-<div class="transaction"><div><strong>{{ payment.name }}</strong>{% if payment.file %}<small><a href="{{ url_for('attachment',fid=payment.file) }}">{{ files[payment.file] }}</a></small>{% endif %}</div><strong>{{ payment.amount|money }}</strong>
-{% if editable and not e.closed %}<details><summary>Edit existing expense</summary>{{ entry_form('expense',payment) }}</details>{% endif %}</div>
-{% endfor %}</section>{% endif %}
+</section>{% endfor %}
 {% elif tab=='files' %}<section class="panel pad"><h2>Event files</h2>{% for fid in e.documents or [] %}<div class="transaction"><a href="/files/{{ fid }}">{{ files[fid] }}</a>{% if editable %}<form method="post" data-confirm="Remove this file?">{{ hidden('remove_file') }}<input type="hidden" name="id" value="{{ fid }}"><button>Remove</button></form>{% endif %}</div>{% else %}<p class="empty">No event files yet.</p>{% endfor %}
 {% if editable %}<form method="post" enctype="multipart/form-data">{{ hidden('file') }}<label>Upload an image or PDF<input name="attachment" type="file" required accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label><button class="primary">Upload file</button></form>{% endif %}</section>
 {% elif tab=='history' %}<section class="panel pad"><h2>Activity history</h2>{% for item in history %}<div class="transaction"><strong>{{ item.action }}</strong><small>{{ item.actor }} · {{ item.at|replace('T',' ') }}</small></div>{% endfor %}</section>{% endif %}

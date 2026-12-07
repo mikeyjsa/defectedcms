@@ -1,3 +1,8 @@
+{% if editable and not e.closed %}<div class="event-quick-actions">
+<a class="button primary" href="?tab=income#add-income">＋ Record income</a>
+<a class="button" href="?tab=expense#add-forecast_expense">＋ Add predicted expense</a>
+<a class="button" href="?tab=expense">Record expense payment</a>
+</div>{% endif %}
 <div class="overview-grid">
 <section class="panel overview-info">
   <div class="panel-head"><h2>Event details</h2>{% if editable %}<a href="?tab=details">Edit details →</a>{% endif %}</div>
@@ -50,3 +55,5 @@
   {% for fid in e.documents or [] %}{% if fid in files %}<a class="alert" href="{{ url_for('attachment',fid=fid) }}">{{ files[fid] }}</a>{% endif %}
   {% else %}<p class="empty">No event files uploaded.</p>{% endfor %}
 </section>
+
+<div class="actions"><a class="button" href="?tab=history">Activity history</a></div>

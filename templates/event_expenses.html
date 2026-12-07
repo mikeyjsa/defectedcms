@@ -1,0 +1,36 @@
+{% for category,message in get_flashed_messages(with_categories=true) %}<p class="payment-feedback {{ category }}" role="{{ 'alert' if category=='error' else 'status' }}">{{ message }}</p>{% endfor %}
+<section class="panel pad actual-expenses"><div class="section-head"><h2>Expense tracker</h2><span>{{ t.forecast_expense|money }} predicted · {{ t.expense|money }} paid</span></div>
+{% if editable and not e.closed %}<details class="primary-disclosure" id="add-forecast_expense"><summary>＋ Add predicted expense</summary>{{ entry_form('forecast_expense') }}</details>{% endif %}
+{% set payments=e.entries|selectattr('kind','equalto','expense')|list %}
+{% for estimate in predictions.values() if estimate.kind=='forecast_expense' %}
+{% set linked=payments|selectattr('forecast_id','defined')|selectattr('forecast_id','equalto',estimate.id)|list %}
+<article class="expense-item" id="paid-{{ estimate.id }}">
+<div class="expense-item-head">
+<div><strong>{{ estimate.name }}</strong><small>{{ estimate.category }}{% if estimate.quantity %} · {{ estimate.quantity }} × {{ estimate.unit_cost|money }}{% endif %}</small>
+{% if estimate.description %}<p class="expense-note">{{ estimate.description }}</p>{% endif %}
+{% if estimate.file %}<small><a href="{{ url_for('attachment',fid=estimate.file) }}">{{ files[estimate.file] }}</a></small>{% endif %}
+{% for payment in linked %}{% if payment.method %}<small>Paid by {{ payment.method }}</small>{% endif %}
+{% if payment.payment_notes %}<p class="expense-note">Payment notes: {{ payment.payment_notes }}</p>{% endif %}
+{% if payment.file %}<small><a href="{{ url_for('attachment',fid=payment.file) }}">{{ files[payment.file] }}</a></small>{% endif %}{% endfor %}</div>
+<dl class="expense-item-amounts"><div><dt>Predicted</dt><dd>{{ estimate.amount|money }}</dd></div><div><dt>Final amount paid</dt><dd>{{ (linked|sum(attribute='amount') if linked else none)|money }}</dd>{% if linked %}<small>Difference: {{ (linked|sum(attribute='amount')-estimate.amount)|money }}</small>{% endif %}</div></dl>
+</div>
+{% if editable and not e.closed %}<div class="expense-item-actions">
+{% if linked|length <= 1 %}<details data-open-for-anchor><summary>{{ 'Edit payment' if linked else 'Record payment' }}</summary>
+<form method="post" enctype="multipart/form-data" class="paid-form" action="{{ url_for('event_page',eid=e.id,tab='expense') }}">{{ hidden('expense_paid') }}<input type="hidden" name="forecast_id" value="{{ estimate.id }}">
+<label>Final amount paid (ZAR)<input name="amount" type="text" inputmode="decimal" maxlength="24" value="{{ '%.2f'|format(linked[0].amount / 100) if linked else '' }}" required></label>
+{{ select('method','Paid by',expense_methods,linked[0].method if linked else '', 'Select a payment method') }}
+<details class="paid-notes"><summary>Notes or invoice</summary><label>Payment notes<textarea name="payment_notes" rows="2" maxlength="3000">{{ linked[0].payment_notes if linked else '' }}</textarea></label><label>Invoice or receipt<input name="attachment" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label></details>
+<button class="primary">{{ 'Update paid amount' if linked else 'Save paid amount' }}</button></form>
+</details>
+{% else %}<details><summary>Edit existing payments</summary>{% for payment in linked %}{{ entry_form('expense',payment) }}{% endfor %}</details>{% endif %}
+<details><summary>Edit prediction</summary>{{ entry_form('forecast_expense',estimate) }}
+<form method="post" data-confirm="Remove this prediction? Paid expenses will stay in the event.">{{ hidden('remove') }}<input type="hidden" name="id" value="{{ estimate.id }}"><button class="negative">Remove prediction</button></form>
+</details></div>{% endif %}
+</article>
+{% else %}<p class="empty">Add a predicted expense above to record its final amount paid.</p>{% endfor %}
+{% set legacy=namespace(shown=false) %}
+{% for payment in payments if payment.forecast_id not in predictions %}
+{% if not legacy.shown %}<h3>Previously recorded expenses without a prediction</h3>{% set legacy.shown=true %}{% endif %}
+<div class="transaction"><div><strong>{{ payment.name }}</strong>{% if payment.file %}<small><a href="{{ url_for('attachment',fid=payment.file) }}">{{ files[payment.file] }}</a></small>{% endif %}</div><strong>{{ payment.amount|money }}</strong>
+{% if editable and not e.closed %}<details><summary>Edit existing expense</summary>{{ entry_form('expense',payment) }}</details>{% endif %}</div>
+{% endfor %}</section>

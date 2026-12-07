@@ -1,0 +1,37 @@
+<form class="filters" method="get"><label>Forecast period<select name="window">{% for key,label in windows.items() %}<option value="{{ key }}" {{ 'selected' if window==key }}>{{ label }}</option>{% endfor %}</select></label>
+{{ select('organizer','Organizer',organizers,request.args.get('organizer'),'All organizers') }}<input type="hidden" name="month" value="{{ month }}"><button>Apply</button></form>
+<section><div class="section-head"><h2>Upcoming forecast</h2><span>{{ planned_count }} of {{ upcoming|length }} events fully budgeted</span></div>
+<div class="metrics">{% for key,label,icon in [('forecast_income','Expected income','↗'),('forecast_expense','Budgeted expenses','↘'),('projected','Projected profit','◈')] %}<article><span class="metric-icon">{{ icon }}</span><p>{{ label }}</p><strong>{{ summary[key]|money }}</strong>{% if key=='projected' %}<small>Fully budgeted events only</small>{% endif %}</article>{% endfor %}</div></section>
+<section class="panel booking-list"><div class="panel-head"><h2>Upcoming events <small>{{ windows[window] }}</small></h2><a href="/calendar">View calendar →</a></div>
+{% for item,x in upcoming %}
+<article class="booking-row"><div class="booking-id"><time datetime="{{ item.start }}" class="booking-date"><strong>{{ item.start[8:10] }}</strong><span>{{ (item.start|day).split(' ')[1] }}</span></time><div>
+<a class="event-link" href="{{ url_for('event_page',eid=item.id) }}">{{ item.name }}</a>
+<small>{{ item.client or item.organizer }}</small>
+<span class="badge {{ item.status|lower|replace(' ','-') }}">{{ item.status }}</span></div></div>
+<dl class="booking-money"><div><dt>Expected income</dt><dd>{{ (x.forecast_income if x.has_income_forecast else none)|money }}</dd></div><div><dt>Planned expenses</dt><dd>{{ (x.forecast_expense if x.has_expense_forecast else none)|money }}</dd></div><div><dt>Projected profit</dt><dd>{{ (x.projected if x.planned else none)|money }}</dd></div></dl>
+<div class="booking-cash"><small>Received {{ x.income|money }} · Paid {{ x.expense|money }}</small><a href="{{ url_for('event_page',eid=item.id) }}">Open event →</a></div></article>
+{% else %}<p class="empty">No upcoming events in this window.</p>{% endfor %}</section>
+<section class="panel"><div class="panel-head"><h2>Needs attention</h2><a href="{{ url_for('inbox') }}">View all alerts →</a></div>{% for item,reason in alerts[:8] %}<a class="alert" href="/events/{{ item.id }}"><strong>{{ item.name }}</strong><small>{{ reason }}</small></a>{% else %}<p class="empty">Nothing needs attention.</p>{% endfor %}</section>
+<details class="panel secondary-panel" {{ 'open' if request.args.get('financials') }}><summary>Financial detail and past results</summary>
+<form class="filters pad" method="get">{{ input('month','Actuals month',month,'month') }}<input type="hidden" name="window" value="{{ window }}"><input type="hidden" name="organizer" value="{{ request.args.get('organizer','') }}"><input type="hidden" name="financials" value="1"><button>Apply month</button></form>
+<section class="panel cash-chart" data-cash-chart>
+<div class="panel-head"><div><h2>Forecast vs. cash so far</h2><small>{{ windows[window] }} · Upcoming events</small></div>
+{% if upcoming %}<label class="chart-selector" hidden>View event<select data-chart-select>{% for name, _, _, _, _ in chart_groups %}<option value="{{ loop.index0 }}">{{ name }}</option>{% endfor %}</select></label>{% endif %}</div>
+{% if upcoming %}
+{% for name,predicted_income,predicted_expense,received,paid in chart_groups %}
+{% set scale=[predicted_income or 0,predicted_expense or 0,received,paid,1]|max %}
+<div class="chart-bars" data-chart-group="{{ loop.index0 }}" {% if not loop.first %}hidden{% endif %}>
+{% for label,predicted,actual in [('Income',predicted_income,received),('Expenses',predicted_expense,paid)] %}
+<div class="chart-category"><h3>{{ label }}</h3>
+{% for caption,amount,kind in [('Predicted',predicted,'prediction'),('Recorded',actual,'recorded')] %}
+<div class="chart-row"><span>{{ caption }}</span>{% if amount is not none %}<meter class="{{ kind }}" min="0" max="{{ scale }}" value="{{ amount }}" aria-label="{{ caption }} {{ label|lower }}: {{ amount|money }}">{{ amount|money }}</meter>{% else %}<span class="missing-bar" aria-hidden="true"></span>{% endif %}<strong>{{ amount|money }}</strong></div>
+{% endfor %}</div>{% endfor %}</div>
+{% endfor %}
+{% else %}<p class="empty">Add an event to compare its forecast with money received and paid.</p>{% endif %}
+</section>
+<section><div class="section-head"><h2>Actual performance</h2><span>Past and closed events · {{ month }}</span></div>
+<div class="metrics">{% for key,label,icon in [('income','Recorded turnover','↗'),('expense','Recorded expenses','↘'),('profit','Actual profit','◈')] %}<article><span class="metric-icon pale">{{ icon }}</span><p>{{ label }}</p><strong>{{ summary[key]|money }}</strong>{% if key=='profit' and summary.income %}<small>{{ '%.1f'|format(summary.profit/summary.income*100) }}% margin</small>{% endif %}</article>{% endfor %}</div></section>
+<section class="panel"><div class="panel-head"><h2>General expenses paid <small>{{ month }} · Venue-wide</small></h2><div class="actions"><strong>{{ overhead|money }}</strong><a href="{{ url_for('general_expenses',**overhead_dates) }}">View general expenses →</a></div></div></section>
+<section class="panel"><div class="panel-head"><h2>Forecast vs. actual</h2><a href="/reports?view=past">View reports →</a></div><div class="scroll"><table><thead><tr><th>Event</th><th>Projected profit</th><th>Actual profit</th><th>Variance</th></tr></thead><tbody>{% for item in actual %}{% set x=totals(item) %}<tr><td><a href="/events/{{ item.id }}">{{ item.name }}</a></td><td>{{ (x.projected if x.planned else none)|money }}</td><td>{{ x.profit|money }}</td><td>{{ (x.profit-x.projected if x.planned else none)|money }}</td></tr>{% else %}<tr><td colspan="4" class="empty">No past events in this period.</td></tr>{% endfor %}</tbody></table></div></section>
+
+</details>

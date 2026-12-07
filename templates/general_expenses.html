@@ -15,17 +15,15 @@
 {% endmacro %}
 
 {% for category,message in get_flashed_messages(with_categories=true) %}<p class="payment-feedback {{ category }}" role="{{ 'alert' if category=='error' else 'status' }}">{{ message }}</p>{% endfor %}
-<div class="overview-grid">
-<section class="panel pad"><h2>Filter expenses</h2>
+{% if editable %}<details class="panel pad primary-disclosure" id="new-expense"><summary>＋ Add general expense</summary>{{ expense_form() }}</details>{% endif %}
+<details class="panel pad optional-fields"><summary>Filter expenses</summary>
 <form method="get" class="filters">
 {{ input('from','From',expense_filters['from'],'date') }}
 {{ input('to','To',expense_filters['to'],'date') }}
 {{ select('category','Category',report_categories,expense_filters.category,'All categories') }}
 {{ select('method','Paid by',expense_methods,expense_filters.method,'All methods') }}
 <button>Apply filters</button><a class="button" href="{{ url_for('general_expenses',from='',to='') }}">All dates</a>
-</form></section>
-{% if editable %}<section class="panel pad"><details><summary>＋ Add general expense</summary>{{ expense_form() }}</details></section>{% endif %}
-</div>
+</form></details>
 <section class="panel">
 <div class="panel-head"><div><h2>{{ expense_total|money }}</h2><small>{{ expenses|length }} general expenses in this view</small></div>
 <div class="actions"><a class="button" href="{{ url_for('reports',view='general',export='csv',**expense_filters) }}">Export CSV</a><a class="button" href="{{ url_for('reports',view='general',export='pdf',**expense_filters) }}">Download PDF</a></div></div>

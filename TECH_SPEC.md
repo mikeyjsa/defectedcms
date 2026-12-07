@@ -22,6 +22,8 @@ volume unless the host supplies a stable environment secret.
   controls completed-event actuals. The upcoming list shows the forecast and
   amounts received or paid so far for each event. Missing forecasts display as
   blanks, and the projected profit total includes fully budgeted events only.
+  Upcoming booking cards and outstanding alerts are shown first. The chart and
+  prior results sit under an expandable financial detail section.
   A responsive chart compares forecast and recorded cash for the same upcoming
   events. Its event selector switches from the period total to an individual
   event, and the chart distinguishes missing projections from amounts of zero.
@@ -32,11 +34,14 @@ volume unless the host supplies a stable environment secret.
   confirmed events, and other statuses. Opening an event shows the Overview
   first, with logistics, client, attendance, notes, image, predicted and
   actual finances, line items, and attachments. Editing stays in the
-  corresponding tabs. Organizers include Venue Defected Studio, WET Productions, and We Techno
+  corresponding tabs. Overview links directly to recording income and adding
+  an expense, with the relevant form opened. Additional event fields are grouped
+  into an expandable section. Organizers include Venue Defected Studio, WET Productions, and We Techno
   Productions PTY. Existing combined organizer values survive updates.
 - Income and Expenses each show predicted and actual entries. Actual entries
-  can reference a prediction. Actual Expenses shows one row per predicted cost,
-  with a final amount paid field and optional supporting document. The form
+  can reference a prediction. The Expenses tab shows one row per predicted cost,
+  with predicted and paid totals side by side. Separate controls edit the
+  estimate and record payment. Payment notes and invoices expand on demand. The form
   accepts common rand formats and gives inline feedback on failed saves. Historical
   split payments and unlinked actual expenses remain visible and editable.
   Income supports EFT, Cash, and Yoco. EFT and Yoco require a reference. Income and

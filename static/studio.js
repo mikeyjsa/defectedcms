@@ -237,3 +237,13 @@ if (chatDialog && chatToggle && typeof chatDialog.showModal === 'function') {
     }
   });
 }
+
+function openLinkedDetails() {
+  const anchor = window.location.hash.slice(1);
+  if (!anchor) return;
+  const target = document.getElementById(anchor);
+  const disclosure = target?.matches('details') ? target : target?.querySelector('[data-open-for-anchor]');
+  if (disclosure) disclosure.open = true;
+}
+openLinkedDetails();
+window.addEventListener('hashchange', openLinkedDetails);

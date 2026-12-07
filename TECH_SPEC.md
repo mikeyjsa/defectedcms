@@ -46,7 +46,10 @@ volume unless the host supplies a stable environment secret.
   the linked prediction and accepts the real total independently. Actual
   expenses can record Cash or EFT and payment notes. Overview and the event
   PDF include both fields. Existing
-  lump-sum entries still work. Expense categories are configurable.
+  lump-sum entries still work. An owner can add, rename, delete, or restore expense categories in Team
+  Settings. Renames update predicted, actual, and general expenses. Deleted
+  categories stay on existing records and in reporting filters without
+  appearing on new expense forms.
   Quotes, receipts, invoices, and proof of payment can accompany either entry.
   Completed events can be financially closed or reopened. Cloning copies event
   details and optionally predictions, with fresh transaction and attachment state.

@@ -3,7 +3,7 @@
 {{ hidden() }}<input type="hidden" name="id" value="{{ row.id }}">
 <div class="fields">
 {{ input('title','Title',row.title,required=true) }}
-{{ select('category','Category',categories,row.category or 'Maintenance') }}
+{{ select('category','Category',categories+([row.category] if row.category and row.category not in categories else []),row.category or 'Maintenance') }}
 {{ input('paid_on','Date paid',row.paid_on or today,'date',true) }}
 <label>Amount paid (ZAR)<input name="amount" type="text" inputmode="decimal" maxlength="24" value="{{ '%.2f'|format(row.amount / 100) if row else '' }}" required></label>
 {{ select('method','Paid by',expense_methods,row.method,'Select a payment method') }}
@@ -20,7 +20,7 @@
 <form method="get" class="filters">
 {{ input('from','From',expense_filters['from'],'date') }}
 {{ input('to','To',expense_filters['to'],'date') }}
-{{ select('category','Category',categories,expense_filters.category,'All categories') }}
+{{ select('category','Category',report_categories,expense_filters.category,'All categories') }}
 {{ select('method','Paid by',expense_methods,expense_filters.method,'All methods') }}
 <button>Apply filters</button><a class="button" href="{{ url_for('general_expenses',from='',to='') }}">All dates</a>
 </form></section>

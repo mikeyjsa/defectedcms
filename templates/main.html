@@ -15,7 +15,7 @@
 {% macro entry_form(kind,row={},prediction={}) %}<form method="post" enctype="multipart/form-data" class="entry-form" action="{{ url_for('event_page',eid=e.id,tab=tab) }}">{{ hidden('inventory') }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="id" value="{{ row.id }}">
 <div class="fields">
 {% if kind.endswith('expense') %}
-{{ select('category','Expense category',categories,row.category or prediction.category) }}
+{{ select('category','Expense category',categories+([row.category] if row.category and row.category not in categories else []),row.category or prediction.category) }}
 {{ input('name','Title',row.name or prediction.name,required=true) }}
 <label class="expense-description">Description<textarea name="description" rows="2">{{ row.description if row else prediction.description }}</textarea></label>
 {% set estimated=kind=='forecast_expense' %}
@@ -154,7 +154,7 @@
 <label>Report<select name="view">{% for key,label in [('events','All events'),('upcoming','Upcoming events'),('past','Past events'),('transactions','Transactions'),('general','General expenses')] %}<option value="{{ key }}" {{ 'selected' if view==key }}>{{ label }}</option>{% endfor %}</select></label>
 {{ input('from','From',request.args.get('from',''),'date') }}{{ input('to','To',request.args.get('to',''),'date') }}
 {{ select('organizer','Organizer',organizers,request.args.get('organizer'),'All organizers') }}{{ select('type','Event type',types,request.args.get('type'),'All types') }}{{ select('status','Status',statuses,request.args.get('status'),'All statuses') }}
-{{ select('category','Expense category',categories,request.args.get('category'),'All categories') }}{{ select('method','Payment method',methods,request.args.get('method'),'All methods') }}<button class="primary">Run report</button></form></section>
+{{ select('category','Expense category',report_categories,request.args.get('category'),'All categories') }}{{ select('method','Payment method',methods,request.args.get('method'),'All methods') }}<button class="primary">Run report</button></form></section>
 <section class="panel"><div class="panel-head"><h2>Report results <small>{{ rows|length }} rows · ZAR</small></h2><div class="actions"><a class="button" href="{{ url_for('reports',export='csv',**params) }}">Export CSV</a><a class="button primary" href="{{ url_for('reports',export='pdf',**params) }}">Download PDF</a></div></div>
 <div class="scroll report-table"><table><thead><tr>{% for heading in headers %}<th>{{ heading }}</th>{% endfor %}</tr></thead><tbody>{% for row in rows %}<tr>{% for cell in row %}<td>{{ cell or '—' }}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ headers|length }}" class="empty">No records match your filters.</td></tr>{% endfor %}</tbody></table></div></section>
 
@@ -182,7 +182,20 @@
 <section class="panel pad"><h2>Invite a teammate</h2><p>Copy the invitation link and share it privately. It expires in three days.</p>
 <form method="post" class="filters">{{ hidden('invite') }}{{ input('email','Email address','','email',true) }}{{ select('role','Role',['Manager','Viewer']) }}<button class="primary">Create invitation</button></form>{% if link %}<label>Invitation link<input value="{{ link }}" readonly data-copy></label>{% endif %}</section>
 <section class="panel pad"><h2>Team access</h2>{% for user in users %}<div class="transaction"><strong>{{ user.email }}</strong>{% if user.role=='Admin' %}<span class="badge">Owner / Admin</span>{% else %}<form method="post" class="filters">{{ hidden('update') }}<input type="hidden" name="id" value="{{ user.id }}">{{ select('role','Role',['Manager','Viewer'],user.role) }}<label>Access<select name="active"><option value="1" {{ 'selected' if user.active }}>Active</option><option value="0" {{ 'selected' if not user.active }}>Disabled</option></select></label><button>Save</button></form>{% endif %}</div>{% endfor %}</section>
-<section class="panel pad"><h2>Expense categories</h2><p>{{ categories|join(' · ') }}</p><form method="post" class="filters">{{ hidden('category') }}{{ input('name','New category',required=true) }}<button>Add category</button></form></section>
+<section class="panel pad" id="expense-categories"><h2>Expense categories</h2>
+{% for kind,message in get_flashed_messages(with_categories=true) %}<p class="payment-feedback {{ kind }}" role="{{ 'alert' if kind=='error' else 'status' }}">{{ message }}</p>{% endfor %}
+<form method="post" class="filters">{{ hidden('category') }}<label>New category<input name="name" maxlength="80" required></label><button class="primary">Add category</button></form>
+{% for category in categories %}
+<div class="transaction category-row">
+<form method="post" class="filters">{{ hidden('rename_category') }}<input type="hidden" name="old" value="{{ category }}">
+<label>Category name<input name="name" value="{{ category }}" maxlength="80" required></label><button>Save name</button></form>
+<form method="post" data-confirm="Delete this category from new expense forms? Existing expenses will keep their category.">
+{{ hidden('delete_category') }}<input type="hidden" name="old" value="{{ category }}"><button class="negative" aria-label="Delete {{ category }}">Delete</button></form>
+</div>
+{% else %}<p class="empty">No active categories.</p>{% endfor %}
+{% if archived_categories %}<details><summary>Deleted categories</summary>{% for category in archived_categories %}
+<div class="transaction"><strong>{{ category }}</strong><form method="post">{{ hidden('restore_category') }}<input type="hidden" name="old" value="{{ category }}"><button aria-label="Restore {{ category }}">Restore</button></form></div>
+{% endfor %}</details>{% endif %}</section>
 {% endif %}
 </div></main><a class="inbox-bubble" data-chat-toggle href="{{ url_for('inbox') }}" aria-label="Studio inbox, {{ inbox_count }} open items and {{ alert_count }} event alerts" title="Messages, to-dos and alerts">
 <svg viewBox="0 0 24 24" width="23" height="23" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V7a2 2 0 0 1 2-2Z"/><path d="M7 10h10M7 14h7"/></svg>

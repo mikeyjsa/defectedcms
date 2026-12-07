@@ -76,3 +76,5 @@ label{display:grid;gap:6px;font-size:13px;font-weight:650;min-width:0}input,sele
 @media(max-width:760px){.overview-grid{grid-template-columns:1fr;gap:0}}
 
 .paid-form{grid-template-columns:repeat(2,minmax(0,1fr))}.paid-form .paid-notes{grid-column:1/-1}.paid-form>button{justify-self:start;width:max-content}
+
+.category-row{align-items:end}.category-row>form{margin:0}.category-row>.filters{flex:1}.category-row>.filters label{flex:1 1 135px}

@@ -71,6 +71,8 @@ def db():
         );
         CREATE INDEX IF NOT EXISTS general_expenses_date ON general_expenses(paid_on);
         CREATE TABLE IF NOT EXISTS categories(name TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS archived_categories(name TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS studio_settings(name TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS inbox(
             id INTEGER PRIMARY KEY, sender INTEGER NOT NULL, recipient INTEGER NOT NULL,
             kind TEXT NOT NULL, body TEXT NOT NULL, due TEXT, created TEXT NOT NULL, done INTEGER DEFAULT 0
@@ -78,8 +80,17 @@ def db():
         CREATE INDEX IF NOT EXISTS inbox_recipient ON inbox(recipient,done);
         CREATE INDEX IF NOT EXISTS inbox_participants ON inbox(sender,recipient,kind,id);
         CREATE TABLE IF NOT EXISTS audit(event INTEGER, actor TEXT, action TEXT, at TEXT);
-        INSERT OR IGNORE INTO categories VALUES ('Staff'),('Stock'),('Talent'),('Production'),('Marketing'),('Security'),('Venue'),('Other'),('Maintenance'),('Setup');
         """)
+        if not g.db.execute("SELECT 1 FROM studio_settings WHERE name='categories_seeded'").fetchone():
+            g.db.executescript('''
+                BEGIN IMMEDIATE;
+                WITH defaults(name) AS (VALUES ('Staff'),('Stock'),('Talent'),('Production'),
+                    ('Marketing'),('Security'),('Venue'),('Other'),('Maintenance'),('Setup'))
+                INSERT OR IGNORE INTO categories SELECT name FROM defaults
+                WHERE NOT EXISTS (SELECT 1 FROM studio_settings WHERE name='categories_seeded');
+                INSERT OR IGNORE INTO studio_settings VALUES ('categories_seeded');
+                COMMIT;
+            ''')
     return g.db
 
 @app.teardown_appcontext
@@ -122,11 +133,25 @@ def finance_form_error(error):
         return redirect(url_for('general_expenses'), code=303)
     return redirect(url_for('event_page', eid=request.view_args['eid'], tab=tab), code=303)
 
+def category_names(include_archived=False):
+    sql = 'SELECT name FROM categories'
+    if include_archived:
+        sql += ' UNION SELECT name FROM archived_categories'
+    return [r[0] for r in db().execute(sql+' ORDER BY name')]
+
+
+def expense_category(existing=''):
+    options = category_names()
+    if existing and existing not in options:
+        options.append(existing)
+    return choice('category', options)
+
+
 @app.context_processor
 def context():
     return dict(inbox_count=inbox_count() if g.user else 0,
                 alert_count=len(outstanding_events()) if g.user else 0, types=types, organizers=organizers, statuses=statuses, methods=methods, expense_methods=expense_methods,
-                legacy_organizer=legacy_organizer, categories=[r[0] for r in db().execute('SELECT name FROM categories ORDER BY name')],
+                legacy_organizer=legacy_organizer, categories=category_names(), report_categories=category_names(include_archived=True),
                 editable=bool(g.user and g.user['role'] != 'Viewer'), today=today().isoformat())
 
 @app.template_filter('money')
@@ -314,6 +339,8 @@ def team():
         abort(403)
     con = db()
     link = None
+    if request.method == 'POST' and request.form.get('action') in ('category','rename_category','delete_category','restore_category'):
+        return update_category(con)
     if request.method == 'POST':
         with con:
             action = field('action')
@@ -334,11 +361,51 @@ def team():
             elif action == 'update':
                 con.execute('UPDATE users SET role=?,active=? WHERE id=? AND role!=?',
                             (choice('role', ['Manager','Viewer']), choice('active',['0','1']), field('id'), 'Admin'))
-            elif action == 'category':
-                con.execute('INSERT OR IGNORE INTO categories VALUES (?)', (field('name', True),))
             else:
                 abort(400)
-    return render_template('main.html', page='team', users=con.execute('SELECT * FROM users ORDER BY id').fetchall(), link=link)
+    return render_template('main.html', page='team', users=con.execute('SELECT * FROM users ORDER BY id').fetchall(), link=link,
+                           archived_categories=[r[0] for r in con.execute('SELECT name FROM archived_categories ORDER BY name')])
+
+
+def update_category(con):
+    action = field('action')
+    old = field('old')
+    name = field('name')
+    destination = url_for('team', _anchor='expense-categories')
+    with con:
+        con.execute('BEGIN IMMEDIATE')
+        active = category_names()
+        all_names = category_names(include_archived=True)
+        if action in ('rename_category','delete_category') and old not in active:
+            flash('This category is no longer active. Refresh and try again.', 'error')
+        elif action == 'restore_category':
+            if old in all_names and old not in active:
+                con.execute('DELETE FROM archived_categories WHERE name=?', (old,))
+                con.execute('INSERT INTO categories VALUES (?)', (old,))
+                flash('Category restored.', 'success')
+        elif action == 'delete_category':
+            con.execute('DELETE FROM categories WHERE name=?', (old,))
+            con.execute('INSERT INTO archived_categories VALUES (?)', (old,))
+            flash('Category deleted from new expense forms. Existing expenses kept their category.', 'success')
+        elif not name or len(name) > 80:
+            flash('Enter a category name of 1–80 characters.', 'error')
+        elif any(value.casefold()==name.casefold() and (action!='rename_category' or value!=old)
+                 for value in all_names):
+            flash('That category already exists. Restore it below if it was deleted.', 'error')
+        elif action == 'category':
+            con.execute('INSERT INTO categories VALUES (?)', (name,))
+            flash('Category added.', 'success')
+        elif name != old:
+            con.execute('UPDATE categories SET name=? WHERE name=?', (name,old))
+            con.execute('UPDATE general_expenses SET category=? WHERE category=?', (name,old))
+            for event in load_events():
+                changed = [row for row in event['entries'] if row.get('category')==old]
+                if changed:
+                    for row in changed:
+                        row['category'] = name
+                    store_event(event)
+            flash('Category renamed on existing expenses.', 'success')
+    return redirect(destination, code=303)
 
 def load_events():
     return [dict(json.loads(r['data']), id=r['id']) for r in db().execute('SELECT * FROM events')]
@@ -603,7 +670,7 @@ def event_page(eid):
                                name=field('name', True), category='', method='', reference='', date='', file=None)
                     if kind.endswith('expense'):
                         row.update(expense_details(kind))
-                        row['category'] = choice('category',[r[0] for r in con.execute('SELECT name FROM categories')])
+                        row['category'] = expense_category(old.get('category','') if old else '')
                         row['payee'] = field('payee')
                     else:
                         row['amount'] = rand_amount()
@@ -829,7 +896,7 @@ def general_expenses():
             old = con.execute('SELECT * FROM general_expenses WHERE id=?',(item_id,)).fetchone() if item_id else None
             if item_id and not old:
                 abort(404)
-            category = choice('category', [row[0] for row in con.execute('SELECT name FROM categories')])
+            category = expense_category(old['category'] if old else '')
             method = field('method')
             if method and method not in expense_methods:
                 abort(400, 'Choose Cash or EFT for the payment.')

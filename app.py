@@ -46,7 +46,8 @@ def privacy_headers(response):
 app.config.update(MAX_CONTENT_LENGTH=11 * 1024 * 1024, SESSION_COOKIE_SAMESITE='Lax',
                   SESSION_COOKIE_SECURE=os.getenv('SECURE_COOKIES') == '1' or bool(os.getenv('RAILWAY_ENVIRONMENT_ID')))
 types = ['Public', 'Music', 'Corporate', 'Private', 'Collaboration']
-organizers = ['Venue Defected Studio', 'WET Productions / We Techno Productions PTY']
+organizers = ['Venue Defected Studio', 'WET Productions', 'We Techno Productions PTY']
+legacy_organizer = 'WET Productions / We Techno Productions PTY'
 statuses = ['Draft', 'Confirmed', 'Completed', 'Cancelled']
 methods = ['EFT', 'Cash', 'Yoco']
 
@@ -91,7 +92,7 @@ def guard():
 @app.context_processor
 def context():
     return dict(types=types, organizers=organizers, statuses=statuses, methods=methods,
-                categories=[r[0] for r in db().execute('SELECT name FROM categories ORDER BY name')],
+                legacy_organizer=legacy_organizer, categories=[r[0] for r in db().execute('SELECT name FROM categories ORDER BY name')],
                 editable=bool(g.user and g.user['role'] != 'Viewer'), today=today().isoformat())
 
 @app.template_filter('money')
@@ -182,6 +183,28 @@ def create_owner():
             raise click.ClickException('An owner already exists.')
         con.execute('INSERT INTO users(email,password,role) VALUES (?,?,?)', (email, generate_password_hash(password), 'Admin'))
     click.echo('Owner created.')
+
+@app.cli.command('backup-db')
+def backup_db():
+    import click
+    from tempfile import mkstemp
+
+    directory = root / 'backups'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    fd, filename = mkstemp(prefix='studio-', suffix='.sqlite', dir=directory)
+    os.close(fd)
+    try:
+        destination = sqlite3.connect(filename)
+        try:
+            db().backup(destination)
+            if destination.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+                raise click.ClickException('Backup integrity check failed.')
+        finally:
+            destination.close()
+    except BaseException:
+        Path(filename).unlink(missing_ok=True)
+        raise
+    click.echo(filename)
 
 @app.route('/join/<token>', methods=['GET','POST'])
 def join(token):
@@ -303,7 +326,8 @@ def ensure_editor():
     if g.user['role'] == 'Viewer':
         abort(403)
 
-def event_fields():
+def event_fields(existing=None):
+    choices = organizers + ([legacy_organizer] if existing == legacy_organizer else [])
     start, end = iso('start', True), iso('end', True)
     if end < start:
         abort(400, 'End must be after start.')
@@ -314,37 +338,70 @@ def event_fields():
             abort(400, 'Attendance must be a whole number.')
         crowd[key] = value
     return dict(name=field('name', True), start=start, end=end, type=choice('type',types),
-                organizer=choice('organizer',organizers), status=choice('status',statuses),
+                organizer=choice('organizer',choices), client=field('client'), status=choice('status',statuses),
                 music=field('music'), social=field('social'), notes=field('notes'), **crowd)
 
 def audit(eid, action):
     db().execute('INSERT INTO audit VALUES (?,?,?,?)', (eid,g.user['email'],action,datetime.now().isoformat(timespec='seconds')))
 
 def create_event(event):
+    event.pop('id', None)
     eid = db().execute('INSERT INTO events(data) VALUES (?)', (json.dumps(event),)).lastrowid
     audit(eid, 'Event created')
-    return redirect(url_for('event_page', eid=eid))
+    return eid
 
 @app.route('/events/new', methods=['GET','POST'])
 def new_event():
     ensure_editor()
     if request.method == 'POST':
         with db():
-            return create_event(dict(event_fields(), entries=[], closed=False))
+            eid = create_event(dict(event_fields(), entries=[], closed=False))
+            event = event_by_id(eid)
+            update_event_image(event)
+            store_event(event)
+            return redirect(url_for('event_page', eid=eid))
     start = request.args.get('date', today().isoformat())
     return render_template('main.html', page='new', e=dict(start=start+'T18:00', end=start+'T23:00'))
 
-def upload(eid, required=False):
-    file = request.files.get('attachment')
+def image_type(data):
+    for prefix, mime in ((b'\xff\xd8\xff','image/jpeg'), (b'\x89PNG\r\n\x1a\n','image/png'),
+                         (b'GIF87a','image/gif'), (b'GIF89a','image/gif')):
+        if data.startswith(prefix):
+            return mime
+    if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return 'image/webp'
+    return None
+
+def upload(eid, required=False, images_only=False):
+    file = request.files.get('event_image' if images_only else 'attachment')
     if not file or not file.filename:
         if required:
             abort(400, 'Select a file.')
         return None
     name = Path(file.filename.replace('\\','/')).name[:180]
     data = file.read(10*1024*1024+1)
-    if len(data) > 10*1024*1024 or not data.startswith((b'%PDF-', b'\xff\xd8\xff', b'\x89PNG\r\n\x1a\n', b'GIF87a', b'GIF89a')) and not (data[:4]==b'RIFF' and data[8:12]==b'WEBP'):
-        abort(400, 'Use a PNG, JPEG, GIF, WebP, or PDF file up to 10 MB.')
+    if len(data) > 10*1024*1024 or not (image_type(data) or (not images_only and data.startswith(b'%PDF-'))):
+        formats = 'PNG, JPEG, GIF, or WebP' if images_only else 'PNG, JPEG, GIF, WebP, or PDF'
+        abort(400, f'Use a {formats} file up to 10 MB.')
     return db().execute('INSERT INTO files(event,name,data) VALUES (?,?,?)',(eid,name,data)).lastrowid
+
+def store_event(event):
+    db().execute('UPDATE events SET data=? WHERE id=?', (json.dumps(event), event['id']))
+
+def update_event_image(event):
+    image = upload(event['id'], images_only=True)
+    if image or request.form.get('remove_image'):
+        if event.get('image'):
+            db().execute('DELETE FROM files WHERE id=? AND event=?', (event['image'], event['id']))
+        event['image'] = image
+
+@app.get('/events/<int:eid>/image')
+def event_image(eid):
+    event = event_by_id(eid)
+    row = db().execute('SELECT * FROM files WHERE id=? AND event=?', (event.get('image'), eid)).fetchone()
+    if not row or not image_type(row['data']):
+        abort(404)
+    return send_file(io.BytesIO(row['data']), mimetype=image_type(row['data']))
 
 @app.get('/files/<int:fid>')
 def attachment(fid):
@@ -373,17 +430,18 @@ def event_page(eid):
                             start=(datetime.fromisoformat(e['start'])+delta).isoformat(timespec='minutes'),
                             end=(datetime.fromisoformat(e['end'])+delta).isoformat(timespec='minutes'),
                             entries=[dict(r, file=None) for r in e['entries'] if r['kind'].startswith('forecast_')] if request.form.get('budget') else [],
-                            documents=[])
-                return create_event(copy)
+                            documents=[], image=None)
+                return redirect(url_for('event_page', eid=create_event(copy)))
             if action == 'close':
                 if e['status'] != 'Completed':
                     abort(400, 'Complete the event before closing its finances.')
                 e['closed'] = not e['closed']
             elif action == 'details':
-                details = event_fields()
+                details = event_fields(e['organizer'])
                 if e['closed'] and details['status'] != 'Completed':
                     abort(400, 'Reopen finances before changing status.')
                 e.update(details)
+                update_event_image(e)
             elif action in ('inventory','remove'):
                 if e['closed']:
                     abort(409, 'Reopen finances before editing entries.')
@@ -431,7 +489,7 @@ def event_page(eid):
                 con.execute('DELETE FROM files WHERE id=? AND event=?',(fid,eid))
             else:
                 abort(400)
-            con.execute('UPDATE events SET data=? WHERE id=?',(json.dumps(e),eid))
+            store_event(e)
             audit(eid, action)
         return redirect(url_for('event_page', eid=eid, tab=tab))
     e = event_by_id(eid)
@@ -457,11 +515,11 @@ def reports():
             events = [e for e in events if e['end'] < today().isoformat() or e['status'] in ('Completed','Cancelled')]
         if request.args.get('category') or request.args.get('method'):
             events = [dict(e, entries=lines(e)) for e in events if lines(e)]
-        headers = ['Event','Date','Organizer','Status','Expected crowd','Forecast income','Budgeted expenses','Projected profit','Turnover','Expenses','Profit','Margin %','Profit variance']
+        headers = ['Event','Date','Organizer','Client','Status','Expected crowd','Forecast income','Budgeted expenses','Projected profit','Turnover','Expenses','Profit','Margin %','Profit variance']
         rows = []
         for e in events:
             t = totals(e)
-            rows.append([e['name'],e['start'][:10],e['organizer'],e['status'],e['expected'],
+            rows.append([e['name'],e['start'][:10],e['organizer'],e.get('client',''),e['status'],e['expected'],
                         *[str(Decimal(t[k])/100) if t['planned'] or k in ('income','expense','profit') else '' for k in
                           ('forecast_income','forecast_expense','projected','income','expense','profit')],
                         f'{t["margin"]:.1f}' if t['margin'] is not None else '',

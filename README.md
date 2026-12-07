@@ -41,3 +41,17 @@ and run `flask --app app create-owner`. The shell prompts for the owner
 credentials. The local Cloud owner's account is in a separate database.
 If you need to carry over accounts or event records, migrate a consistent
 SQLite backup to the volume before creating the production owner.
+
+#### Protect production data during updates
+
+Keep the same Railway volume attached to the same service at `/data`. Git
+pushes and normal redeploys replace application code. The app stores accounts,
+event records, uploaded files, and its session key on the volume. Never delete
+or replace the volume to redeploy code. The application refuses to start on
+Railway without the volume binding.
+
+Before a deployment, you can run `flask --app app backup-db` in Railway SSH.
+It creates and checks a consistent SQLite snapshot without stopping the app.
+The snapshot includes uploads because they are stored in SQLite. A snapshot
+on the same volume survives a normal redeploy. Keep a copy outside Railway or
+enable Railway volume backups as well to protect against volume deletion.

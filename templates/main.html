@@ -113,6 +113,7 @@
 {% if editable and not e.closed %}<details class="add-entry"><summary>＋ Add {{ 'predicted' if kind.startswith('forecast_') else 'actual' }} {{ 'expense' if kind.endswith('expense') else 'income' }}</summary>{{ entry_form(kind) }}</details>{% endif %}</section>{% endfor %}
 {% if tab=='expense' %}
 <section class="panel pad actual-expenses"><div class="section-head"><h2>Actual expenses</h2><strong>{{ t.expense|money }}</strong></div>
+{% for category,message in get_flashed_messages(with_categories=true) %}<p class="payment-feedback {{ category }}" role="{{ 'alert' if category=='error' else 'status' }}">{{ message }}</p>{% endfor %}
 {% set payments=e.entries|selectattr('kind','equalto','expense')|list %}
 {% for estimate in predictions.values() if estimate.kind=='forecast_expense' %}
 {% set linked=payments|selectattr('forecast_id','defined')|selectattr('forecast_id','equalto',estimate.id)|list %}
@@ -120,8 +121,8 @@
 <div><strong>{{ estimate.name }}</strong><small>{{ estimate.category }} · Predicted {{ estimate.amount|money }}</small>
 {% for payment in linked if payment.file %}<small><a href="{{ url_for('attachment',fid=payment.file) }}">{{ files[payment.file] }}</a></small>{% endfor %}</div>
 {% if editable and not e.closed and linked|length <= 1 %}
-<form method="post" enctype="multipart/form-data" class="paid-form">{{ hidden('expense_paid') }}<input type="hidden" name="forecast_id" value="{{ estimate.id }}">
-{{ input('amount','Final amount paid (ZAR)',linked[0].amount / 100 if linked else '', 'number',true) }}
+<form method="post" enctype="multipart/form-data" class="paid-form" action="{{ url_for('event_page',eid=e.id,tab='expense') }}">{{ hidden('expense_paid') }}<input type="hidden" name="forecast_id" value="{{ estimate.id }}">
+<label>Final amount paid (ZAR)<input name="amount" type="text" inputmode="decimal" maxlength="24" value="{{ '%.2f'|format(linked[0].amount / 100) if linked else '' }}" required></label>
 <button class="primary">{{ 'Update paid amount' if linked else 'Save paid amount' }}</button>
 <details><summary>Attach proof of payment</summary><label>Invoice or receipt<input name="attachment" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label></details></form>
 {% else %}<div><small>Final amount paid</small><strong>{{ (linked|sum(attribute='amount') if linked else none)|money }}</strong></div>{% endif %}

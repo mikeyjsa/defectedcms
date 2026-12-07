@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import os
+import re
 import secrets
 import sqlite3
 from hashlib import sha256
@@ -11,7 +12,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from flask import Flask, abort, g, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 app = Flask(__name__)
@@ -94,6 +95,20 @@ def guard():
     if not g.user and request.endpoint not in ('login', 'join'):
         return redirect(url_for('login'))
 
+@app.errorhandler(400)
+@app.errorhandler(409)
+@app.errorhandler(413)
+def expense_form_error(error):
+    if request.endpoint != 'event_page' or request.method != 'POST' or request.args.get('tab') != 'expense':
+        return error
+    message = error.description
+    if error.code == 413:
+        message = 'Choose an attachment under 10 MB and try again.'
+    elif message.startswith('Invalid form token'):
+        message = 'The form expired. Re-enter the amount and save it again.'
+    flash(message, 'error')
+    return redirect(url_for('event_page', eid=request.view_args['eid'], tab='expense'), code=303)
+
 @app.context_processor
 def context():
     return dict(inbox_count=inbox_count() if g.user else 0,
@@ -129,6 +144,19 @@ def amount(name='amount'):
         return int(value * 100)
     except InvalidOperation:
         abort(400, 'Enter a positive amount with at most two decimal places.')
+
+def paid_amount():
+    raw = re.sub(r'^R(?:AND)?\s*', '', field('amount').upper())
+    if re.fullmatch(r'[0-9]{1,3}(?:[ ,\u00a0\u202f][0-9]{3})+(?:[.,][0-9]{1,2})?', raw):
+        if ',' in raw and '.' not in raw and len(raw.rsplit(',', 1)[-1]) <= 2:
+            raw = raw.rsplit(',', 1)[0].replace(',', '') + '.' + raw.rsplit(',', 1)[1]
+        raw = re.sub(r'[, \u00a0\u202f]', '', raw)
+    elif re.fullmatch(r'[0-9]+,[0-9]{1,2}', raw):
+        raw = raw.replace(',', '.')
+    if not re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,2})?', raw):
+        abort(400, 'Enter the amount paid in rand, for example 1250.50 or 1 250,50.')
+    return int(Decimal(raw) * 100)
+
 
 def expense_details(kind):
     details = {'description': field('description')}
@@ -499,7 +527,7 @@ def event_page(eid):
                             and r.get('forecast_id') == prediction['id']]
                 if len(payments) > 1:
                     abort(409, 'This expense has multiple existing payments. Edit them individually.')
-                paid = amount()
+                paid = paid_amount()
                 if payments:
                     payment = payments[0]
                     payment['amount'] = paid
@@ -513,6 +541,7 @@ def event_page(eid):
                         con.execute('DELETE FROM files WHERE id=? AND event=?', (payment['file'], eid))
                     payment['file'] = attachment_id
                 action = 'Final expense amount updated' if payments else 'Final expense amount recorded'
+                flash('Final amount paid saved.', 'success')
             elif action in ('inventory','remove'):
                 if e['closed']:
                     abort(409, 'Reopen finances before editing entries.')

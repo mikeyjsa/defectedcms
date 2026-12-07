@@ -33,7 +33,8 @@ volume unless the host supplies a stable environment secret.
   Productions PTY. Existing combined organizer values survive updates.
 - Income and Expenses each show predicted and actual entries. Actual entries
   can reference a prediction. Actual Expenses shows one row per predicted cost,
-  with a final amount paid field and optional supporting document. Historical
+  with a final amount paid field and optional supporting document. The form
+  accepts common rand formats and gives inline feedback on failed saves. Historical
   split payments and unlinked actual expenses remain visible and editable.
   Income supports EFT, Cash, and Yoco. Expenses have a category, title,
   description, quantity, unit cost, and total. The server calculates predicted

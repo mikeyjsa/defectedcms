@@ -1,0 +1,49 @@
+<div class="overview-grid">
+<section class="panel overview-info">
+  <div class="panel-head"><h2>Event details</h2>{% if editable %}<a href="?tab=details">Edit details →</a>{% endif %}</div>
+  <div class="pad">
+    <dl class="overview-facts">
+      <div><dt>Starts</dt><dd><time datetime="{{ e.start }}">{{ e.start|chat_time }}</time></dd></div>
+      <div><dt>Ends</dt><dd><time datetime="{{ e.end }}">{{ e.end|chat_time }}</time></dd></div>
+      <div><dt>Organizer</dt><dd>{{ e.organizer }}</dd></div>
+      <div><dt>Client</dt><dd>{{ e.client or '—' }}</dd></div>
+      <div><dt>Event type</dt><dd>{{ e.type }}</dd></div>
+      <div><dt>Status</dt><dd>{{ e.status }}{% if e.closed %} · Financially closed{% endif %}</dd></div>
+      <div><dt>Expected crowd</dt><dd>{{ e.expected or '—' }}</dd></div>
+      <div><dt>Actual attendance</dt><dd>{{ e.attendance or '—' }}</dd></div>
+      {% if e.music %}<div><dt>Music style</dt><dd>{{ e.music }}</dd></div>{% endif %}
+      {% if e.social %}<div class="overview-wide"><dt>Social media</dt><dd>{{ e.social }}</dd></div>{% endif %}
+      {% if e.notes %}<div class="overview-wide"><dt>Notes</dt><dd>{{ e.notes }}</dd></div>{% endif %}
+    </dl>
+  </div>
+</section>
+<section class="panel overview-finance">
+  <div class="panel-head"><h2>Financial summary</h2><a href="?tab=budget">View budget →</a></div>
+  <div class="scroll"><table><thead><tr><th scope="col"></th><th scope="col">Predicted</th><th scope="col">Actual</th></tr></thead><tbody>
+    <tr><th scope="row"><a href="?tab=income">Income</a></th><td>{{ (t.forecast_income if t.has_income_forecast else none)|money }}</td><td>{{ t.income|money }}</td></tr>
+    <tr><th scope="row"><a href="?tab=expense">Expenses</a></th><td>{{ (t.forecast_expense if t.has_expense_forecast else none)|money }}</td><td>{{ t.expense|money }}</td></tr>
+    <tr class="overview-profit"><th scope="row">Profit</th><td>{{ (t.projected if t.planned else none)|money }}</td><td>{{ t.profit|money }}</td></tr>
+  </tbody></table></div>
+  {% if not t.planned %}<p class="overview-note">Add predicted income and expenses to see projected profit.</p>{% endif %}
+  {% if e.image %}<div class="overview-photo"><img src="{{ url_for('event_image',eid=e.id) }}" alt="Image for {{ e.name }}"></div>{% endif %}
+</section>
+</div>
+<section class="panel">
+  <div class="panel-head"><h2>Income and expense breakdown</h2></div>
+  <div class="scroll"><table><thead><tr><th scope="col">Item</th><th scope="col">Type</th><th scope="col">Amount</th><th scope="col">Date</th><th scope="col">Supporting file</th></tr></thead><tbody>
+    {% for row in e.entries %}
+    <tr><td><a class="event-link" href="?tab={{ 'expense' if row.kind.endswith('expense') else 'income' }}">{{ row.name }}</a>
+        {% if row.description %}<small class="expense-note">{{ row.description }}</small>{% endif %}
+        {% set info=[row.category,row.payee,row.method,row.reference]|select|join(' · ') %}
+        {% if info or row.quantity %}<small>{{ info }}{% if info and row.quantity %} · {% endif %}{% if row.quantity %}{{ row.quantity }} × {{ row.unit_cost|money }}{% endif %}</small>{% endif %}
+      </td><td>{{ {'forecast_income':'Predicted income','forecast_expense':'Predicted expense','income':'Actual income','expense':'Actual expense'}[row.kind] }}</td>
+      <td>{{ row.amount|money }}</td><td>{{ row.date|day if row.date else '—' }}</td>
+      <td>{% if row.file and row.file in files %}<a href="{{ url_for('attachment',fid=row.file) }}">{{ files[row.file] }}</a>{% else %}—{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5" class="empty">No income or expenses recorded.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+<section class="panel">
+  <div class="panel-head"><h2>Event files</h2><a href="?tab=files">View files →</a></div>
+  {% for fid in e.documents or [] %}{% if fid in files %}<a class="alert" href="{{ url_for('attachment',fid=fid) }}">{{ files[fid] }}</a>{% endif %}
+  {% else %}<p class="empty">No event files uploaded.</p>{% endfor %}
+</section>

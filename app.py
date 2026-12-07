@@ -498,7 +498,7 @@ def attachment(fid):
 @app.route('/events/<int:eid>', methods=['GET','POST'])
 def event_page(eid):
     con = db()
-    tab = request.args.get('tab','details')
+    tab = request.args.get('tab','overview')
     if request.method == 'POST':
         ensure_editor()
         with con:

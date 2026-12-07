@@ -29,7 +29,10 @@ volume unless the host supplies a stable environment secret.
   Events hold event type, times, status, organizer, optional client, attendance,
   social links, music style, notes, a private event image, and event documents.
   Calendar status labels and colours distinguish enquiries, pending deposits,
-  confirmed events, and other statuses. Organizers include Venue Defected Studio, WET Productions, and We Techno
+  confirmed events, and other statuses. Opening an event shows the Overview
+  first, with logistics, client, attendance, notes, image, predicted and
+  actual finances, line items, and attachments. Editing stays in the
+  corresponding tabs. Organizers include Venue Defected Studio, WET Productions, and We Techno
   Productions PTY. Existing combined organizer values survive updates.
 - Income and Expenses each show predicted and actual entries. Actual entries
   can reference a prediction. Actual Expenses shows one row per predicted cost,

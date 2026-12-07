@@ -283,7 +283,9 @@ def totals(event):
         present.add(row['kind'])
     result['profit'] = result['income'] - result['expense']
     result['projected'] = result['forecast_income'] - result['forecast_expense']
-    result['planned'] = {'forecast_income','forecast_expense'} <= present
+    result['has_income_forecast'] = 'forecast_income' in present
+    result['has_expense_forecast'] = 'forecast_expense' in present
+    result['planned'] = result['has_income_forecast'] and result['has_expense_forecast']
     result['margin'] = result['profit'] / result['income'] * 100 if result['income'] else None
     return result
 
@@ -303,18 +305,31 @@ def dashboard():
     events = filtered(load_events(), by_date=False)
     selected_month = request.args.get('month') or month
     period = [e for e in events if e['start'].startswith(selected_month)]
-    upcoming = [e for e in period if e['end'] >= current.isoformat() and e['status'] not in ('Cancelled','Completed')]
-    future = [e for e in events if e['end'] >= current.isoformat() and e['status'] not in ('Cancelled','Completed')]
-    actual = [e for e in period if e['end'] < current.isoformat() or e['status'] in ('Completed','Cancelled')]
-    summary = {k: sum(totals(e)[k] for e in group) for group, keys in (
-        (upcoming, ('forecast_income','forecast_expense','projected')), (actual, ('income','expense','profit'))) for k in keys}
-    return render_template('main.html', page='dashboard', summary=summary, upcoming=future[:5], actual=actual,
-                           month=selected_month, planned_count=sum(totals(e)['planned'] for e in upcoming),
-                           alerts=[(e,'Missing forecast' if not totals(e)['planned'] else 'Projected loss') for e in future
-                                   if not totals(e)['planned'] or totals(e)['projected'] < 0] +
-                                  [(e,'Financial review due') for e in events if (e['end'] < current.isoformat() or
-                                    e['status']=='Completed') and e['status']!='Cancelled' and not e['closed']],
-                           totals=totals)
+    windows = {'30':'Next 30 days', '60':'Next 60 days', '90':'Next 90 days', 'all':'All upcoming'}
+    window = request.args.get('window','30')
+    if window not in windows:
+        window = '30'
+    cutoff = (current + timedelta(days=int(window)-1)).isoformat() if window != 'all' else '9999'
+    future = [e for e in events if e['end'][:10] >= current.isoformat() and e['status'] not in ('Cancelled','Completed')]
+    upcoming = [e for e in future if e['start'][:10] <= cutoff]
+    actual = [e for e in period if e['end'][:10] < current.isoformat() or e['status'] in ('Completed','Cancelled')]
+    upcoming_totals = [(event, totals(event)) for event in upcoming]
+
+    def forecast_sum(key, flag):
+        amounts = [summary[key] for _, summary in upcoming_totals if summary[flag]]
+        return sum(amounts) if amounts else None
+
+    summary = {
+        'forecast_income': forecast_sum('forecast_income', 'has_income_forecast'),
+        'forecast_expense': forecast_sum('forecast_expense', 'has_expense_forecast'),
+        'projected': forecast_sum('projected', 'planned'),
+    }
+    summary.update({key: sum(totals(event)[key] for event in actual) for key in ('income','expense','profit')})
+    selected_ids = {event['id'] for event in events}
+    alerts = [(event, reason) for event, reason in outstanding_events() if event['id'] in selected_ids]
+    return render_template('main.html', page='dashboard', summary=summary, upcoming=upcoming_totals, actual=actual,
+                           month=selected_month, windows=windows, window=window, alerts=alerts,
+                           planned_count=sum(summary['planned'] for _, summary in upcoming_totals), totals=totals)
 
 @app.get('/calendar')
 def schedule():

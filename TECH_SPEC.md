@@ -17,7 +17,11 @@ volume unless the host supplies a stable environment secret.
 ## Workflow
 
 - The dashboard opens first. It shows forecasts, actuals, upcoming events,
-  forecast variance, and events that need financial attention.
+  forecast variance, and events that need financial attention. Forecast windows
+  are 30, 60, 90 days or all upcoming events. An independent month filter
+  controls completed-event actuals. The upcoming list shows the forecast and
+  amounts received or paid so far for each event. Missing forecasts display as
+  blanks, and the projected profit total includes fully budgeted events only.
 - The calendar supports month navigation and event creation on a selected date.
   Events hold event type, times, status, organizer, optional client, attendance,
   social links, music style, notes, a private event image, and event documents.

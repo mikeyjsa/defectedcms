@@ -100,16 +100,40 @@
 {% if editable %}<section class="panel pad"><h2>Event actions</h2><details><summary>Clone event</summary><form method="post">{{ hidden('clone') }}{{ input('date','New start date',today,'date',true) }}<label class="checkbox"><input type="checkbox" name="budget" checked> Copy budget</label><button>Clone as draft</button></form></details>
 {% if e.status=='Completed' %}<form method="post">{{ hidden('close') }}<button>{{ 'Reopen finances' if e.closed else 'Mark finances closed' }}</button></form>{% endif %}</section>{% endif %}
 {% elif tab in ('budget','expense','income') %}
-{% set kinds=['forecast_income','forecast_expense'] if tab=='budget' else ['forecast_'+tab,tab] %}
+{% set kinds=['forecast_income','forecast_expense'] if tab=='budget' else (['forecast_expense'] if tab=='expense' else ['forecast_income','income']) %}
 {% if tab=='budget' %}<div class="metrics">{% for key,label in [('forecast_income','Expected income'),('forecast_expense','Budgeted expenses'),('projected','Projected profit')] %}<article><p>{{ label }}</p><strong>{{ (t[key] if key!='projected' or t.planned else none)|money }}</strong></article>{% endfor %}</div>{% endif %}
 {% for kind in kinds %}<section class="panel pad"><div class="section-head"><h2>{{ {'forecast_income':'Predicted income','forecast_expense':'Predicted expenses','income':'Actual income','expense':'Actual expenses'}[kind] }}</h2><strong>{{ t[kind]|money }}</strong></div>
 {% for row in e.entries if row.kind==kind %}<div class="transaction"><div><strong>{{ row.name }}</strong>{% if row.description %}<p class="expense-note">{{ row.description }}</p>{% endif %}{% if row.quantity %}<small>{{ row.quantity }} × {{ row.unit_cost|money }}</small>{% endif %}<small>{{ [row.category,row.payee,row.method,row.reference,row.date]|select|join(' · ') }}</small>{% if row.forecast_id in predictions %}<small>Prediction: {{ predictions[row.forecast_id].name }} · {{ predictions[row.forecast_id].amount|money }}</small>{% endif %}
 {% if kind.startswith('forecast_') %}{% set linked=e.entries|selectattr('forecast_id','defined')|selectattr('forecast_id','equalto',row.id)|list %}{% if linked %}<small>Actual recorded: {{ linked|sum(attribute='amount')|money }} · Difference: {{ (linked|sum(attribute='amount')-row.amount)|money }}</small>{% endif %}{% endif %}
 {% if row.file %}<a href="/files/{{ row.file }}">{{ files[row.file] }}</a>{% endif %}</div><strong>{{ row.amount|money }}</strong>
 {% if editable and not e.closed %}<details><summary>Edit</summary>{{ entry_form(kind,row) }}<form method="post" data-confirm="Remove this entry?">{{ hidden('remove') }}<input type="hidden" name="id" value="{{ row.id }}"><button class="negative">Remove entry</button></form></details>
-{% if kind.startswith('forecast_') %}<details><summary>Record actual</summary>{{ entry_form(kind[9:],prediction=row) }}</details>{% endif %}
+{% if kind=='forecast_income' %}<details><summary>Record actual</summary>{{ entry_form('income',prediction=row) }}</details>
+{% elif kind=='forecast_expense' and tab=='budget' %}<a class="button" href="?tab=expense#paid-{{ row.id }}">Record amount paid</a>{% endif %}
 {% endif %}</div>{% else %}<p class="empty">No entries yet.</p>{% endfor %}
 {% if editable and not e.closed %}<details class="add-entry"><summary>＋ Add {{ 'predicted' if kind.startswith('forecast_') else 'actual' }} {{ 'expense' if kind.endswith('expense') else 'income' }}</summary>{{ entry_form(kind) }}</details>{% endif %}</section>{% endfor %}
+{% if tab=='expense' %}
+<section class="panel pad actual-expenses"><div class="section-head"><h2>Actual expenses</h2><strong>{{ t.expense|money }}</strong></div>
+{% set payments=e.entries|selectattr('kind','equalto','expense')|list %}
+{% for estimate in predictions.values() if estimate.kind=='forecast_expense' %}
+{% set linked=payments|selectattr('forecast_id','defined')|selectattr('forecast_id','equalto',estimate.id)|list %}
+<div class="transaction actual-expense-row" id="paid-{{ estimate.id }}">
+<div><strong>{{ estimate.name }}</strong><small>{{ estimate.category }} · Predicted {{ estimate.amount|money }}</small>
+{% for payment in linked if payment.file %}<small><a href="{{ url_for('attachment',fid=payment.file) }}">{{ files[payment.file] }}</a></small>{% endfor %}</div>
+{% if editable and not e.closed and linked|length <= 1 %}
+<form method="post" enctype="multipart/form-data" class="paid-form">{{ hidden('expense_paid') }}<input type="hidden" name="forecast_id" value="{{ estimate.id }}">
+{{ input('amount','Final amount paid (ZAR)',linked[0].amount / 100 if linked else '', 'number',true) }}
+<button class="primary">{{ 'Update paid amount' if linked else 'Save paid amount' }}</button>
+<details><summary>Attach proof of payment</summary><label>Invoice or receipt<input name="attachment" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label></details></form>
+{% else %}<div><small>Final amount paid</small><strong>{{ (linked|sum(attribute='amount') if linked else none)|money }}</strong></div>{% endif %}
+{% if linked|length > 1 and editable and not e.closed %}<details><summary>Edit existing payments</summary>{% for payment in linked %}{{ entry_form('expense',payment) }}{% endfor %}</details>{% endif %}
+</div>
+{% else %}<p class="empty">Add a predicted expense above to record its final amount paid.</p>{% endfor %}
+{% set legacy=namespace(shown=false) %}
+{% for payment in payments if payment.forecast_id not in predictions %}
+{% if not legacy.shown %}<h3>Previously recorded expenses without a prediction</h3>{% set legacy.shown=true %}{% endif %}
+<div class="transaction"><div><strong>{{ payment.name }}</strong>{% if payment.file %}<small><a href="{{ url_for('attachment',fid=payment.file) }}">{{ files[payment.file] }}</a></small>{% endif %}</div><strong>{{ payment.amount|money }}</strong>
+{% if editable and not e.closed %}<details><summary>Edit existing expense</summary>{{ entry_form('expense',payment) }}</details>{% endif %}</div>
+{% endfor %}</section>{% endif %}
 {% elif tab=='files' %}<section class="panel pad"><h2>Event files</h2>{% for fid in e.documents or [] %}<div class="transaction"><a href="/files/{{ fid }}">{{ files[fid] }}</a>{% if editable %}<form method="post" data-confirm="Remove this file?">{{ hidden('remove_file') }}<input type="hidden" name="id" value="{{ fid }}"><button>Remove</button></form>{% endif %}</div>{% else %}<p class="empty">No event files yet.</p>{% endfor %}
 {% if editable %}<form method="post" enctype="multipart/form-data">{{ hidden('file') }}<label>Upload an image or PDF<input name="attachment" type="file" required accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label><button class="primary">Upload file</button></form>{% endif %}</section>
 {% elif tab=='history' %}<section class="panel pad"><h2>Activity history</h2>{% for item in history %}<div class="transaction"><strong>{{ item.action }}</strong><small>{{ item.actor }} · {{ item.at|replace('T',' ') }}</small></div>{% endfor %}</section>{% endif %}

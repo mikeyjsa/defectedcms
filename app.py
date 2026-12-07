@@ -487,6 +487,32 @@ def event_page(eid):
                     abort(400, 'Reopen finances before changing status.')
                 e.update(details)
                 update_event_image(e)
+            elif action == 'expense_paid':
+                if e['closed']:
+                    abort(409, 'Reopen finances before editing entries.')
+                forecast_id = field('forecast_id', True)
+                prediction = next((r for r in e['entries'] if r['id'] == forecast_id
+                                   and r['kind'] == 'forecast_expense'), None)
+                if prediction is None:
+                    abort(404)
+                payments = [r for r in e['entries'] if r['kind'] == 'expense'
+                            and r.get('forecast_id') == prediction['id']]
+                if len(payments) > 1:
+                    abort(409, 'This expense has multiple existing payments. Edit them individually.')
+                paid = amount()
+                if payments:
+                    payment = payments[0]
+                    payment['amount'] = paid
+                else:
+                    payment = dict(prediction, id=secrets.token_hex(8), kind='expense', amount=paid,
+                                   forecast_id=prediction['id'], date=today().isoformat(), file=None)
+                    e['entries'].append(payment)
+                attachment_id = upload(eid)
+                if attachment_id:
+                    if payment.get('file'):
+                        con.execute('DELETE FROM files WHERE id=? AND event=?', (payment['file'], eid))
+                    payment['file'] = attachment_id
+                action = 'Final expense amount updated' if payments else 'Final expense amount recorded'
             elif action in ('inventory','remove'):
                 if e['closed']:
                     abort(409, 'Reopen finances before editing entries.')

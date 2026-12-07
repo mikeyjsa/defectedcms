@@ -54,3 +54,7 @@ label{display:grid;gap:6px;font-size:13px;font-weight:650;min-width:0}input,sele
 @media(max-width:690px){.chart-bars{grid-template-columns:1fr;gap:15px}.studio-hero{padding:18px;min-height:118px}}
 .expense-description,.linked-prediction{grid-column:1/-1}.linked-prediction{font-weight:650;background:#fff0e3;color:#74411f;padding:8px 11px;border-radius:6px}.expense-total{min-height:39px;padding:9px 10px;background:#f2f2ed;border-radius:6px;font-variant-numeric:tabular-nums}.expense-note{white-space:pre-wrap;overflow-wrap:anywhere}
 .calendar-key{display:flex;gap:6px;flex-wrap:wrap;padding:11px 16px;border-bottom:1px solid var(--line)}.calendar-event span{display:block;font-size:10px;margin-top:2px}.calendar-event.draft,.badge.draft{background:#eeeee9;color:#4c4c45}.calendar-event.enquiry,.badge.enquiry{background:#eee8fb;color:#4d347b}.calendar-event.pending-deposit,.badge.pending-deposit{background:#ffefd5;color:#734600}.calendar-event.confirmed,.badge.confirmed{background:#e6f3ec;color:var(--positive)}.calendar-event.completed,.badge.completed{background:#e9edf9;color:#304680}
+.actual-expense-row{scroll-margin-top:18px}.actual-expense-row:target{background:#fff8ee}
+.paid-form{display:grid;grid-template-columns:minmax(110px,180px) auto;align-items:end;gap:7px;max-width:100%}
+.paid-form>label,.paid-form>details{margin:0}.paid-form>details{grid-column:1/-1}.paid-form details label{margin-top:8px}
+@media(max-width:560px){.paid-form{width:100%;grid-template-columns:minmax(0,1fr) auto}}

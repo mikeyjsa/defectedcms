@@ -52,7 +52,10 @@ volume unless the host supplies a stable environment secret.
 - Documents is a shared venue library for licences, reference documents, and
   images. All signed-in users can view or download files. Owners and Managers
   can upload PDF, JPEG, PNG, GIF, or WebP files up to 10 MB each.
-- The fixed bottom-right messenger bubble opens the Studio inbox. Team members
+- The fixed bottom-right messenger bubble opens the Studio inbox in a modal
+  above the current page. Conversations are grouped by teammate with sent and
+  received history, Cape Town timestamps, unread counts, and periodic refresh
+  while open. Older records that only stored a date display that date. Team members
   can send direct messages, assign a to-do or dated reminder, mark their own
   items read or complete, and see outstanding event alerts. Reminders and alerts
   are in-app. Event alerts cover missing forecasts, projected loss, and overdue

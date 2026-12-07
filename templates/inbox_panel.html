@@ -1,0 +1,31 @@
+{% macro fields(action) %}<input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="action" value="{{ action }}"><input type="hidden" name="panel" value="1">{% endmacro %}
+<div data-chat-meta data-count="{{ inbox_count + alert_count }}" data-peer="{{ peer.id }}" data-through="{{ unread_through }}"></div>
+{% if view=='chat' %}
+<label class="chat-contact">Conversation
+<select data-chat-peer>{% for contact in peers %}<option value="{{ contact.id }}" {{ 'selected' if contact.id==peer.id }}>{{ 'Myself' if contact.id==g.user.id else contact.email }}{{ ' (inactive)' if not contact.active else '' }}{{ ' · ' ~ contact.unread ~ ' unread' if contact.unread else '' }}</option>{% endfor %}</select></label>
+<div class="chat-feed" data-chat-feed aria-label="Messages" tabindex="0">
+{% for message in messages %}{% set outgoing=message.sender==g.user.id %}
+<article class="chat-message {{ 'outgoing' if outgoing else 'incoming' }}"><p>{{ message.body }}</p>
+<small>{{ 'You' if outgoing else peer.email }} · <time datetime="{{ message.created }}">{{ message.created|chat_time }}</time></small></article>
+{% else %}<p class="empty">No messages in this conversation yet.</p>{% endfor %}
+</div>
+{% if peer.active %}<form method="post" action="{{ url_for('inbox') }}" class="chat-compose" data-chat-form>
+{{ fields('send') }}<input type="hidden" name="recipient" value="{{ peer.id }}"><input type="hidden" name="kind" value="Message">
+<label>Message<textarea name="body" rows="2" maxlength="3000" required placeholder="Write a message"></textarea></label><button class="primary">Send</button>
+</form>{% else %}<p class="empty">This account is inactive. Its conversation is still available.</p>{% endif %}
+{% elif view=='tasks' %}
+<div class="chat-feed" data-chat-feed aria-label="To-dos and reminders" tabindex="0">
+{% for item in messages %}<article class="chat-task"><small>{{ item.kind }} · {{ 'From ' ~ item.sender_email if item.recipient==g.user.id else 'To ' ~ item.recipient_email }} · <time datetime="{{ item.created }}">{{ item.created|chat_time }}</time></small>
+<p>{{ item.body }}</p>{% if item.due %}<small class="{{ 'negative' if item.due<=today and not item.done }}">Due {{ item.due|day }}</small>{% endif %}
+{% if item.recipient==g.user.id %}<form method="post" action="{{ url_for('inbox') }}" data-chat-form>{{ fields('reopen' if item.done else 'complete') }}<input type="hidden" name="id" value="{{ item.id }}"><button>{{ 'Reopen' if item.done else 'Mark complete' }}</button></form>{% else %}<small>{{ 'Complete' if item.done else 'Open' }}</small>{% endif %}</article>
+{% else %}<p class="empty">No to-dos or reminders yet.</p>{% endfor %}</div>
+<details class="chat-task-compose"><summary>Add a to-do or reminder</summary><form method="post" action="{{ url_for('inbox') }}" data-chat-form>{{ fields('send') }}
+<label>Assign to<select name="recipient">{% for contact in peers if contact.active %}<option value="{{ contact.id }}" {{ 'selected' if contact.id==g.user.id }}>{{ 'Myself' if contact.id==g.user.id else contact.email }}</option>{% endfor %}</select></label>
+<label>Type<select name="kind"><option>To-do</option><option>Reminder</option></select></label>
+<label>Due date (required for reminders)<input type="date" name="due"></label>
+<label>Details<textarea name="body" rows="2" maxlength="3000" required></textarea></label><button class="primary">Add item</button></form></details>
+{% else %}
+<div class="chat-feed" data-chat-feed aria-label="Outstanding event alerts" tabindex="0">
+{% for event,reason in alerts %}<a class="alert" href="{{ url_for('event_page',eid=event.id) }}"><strong>{{ event.name }}</strong><small>{{ reason }} · {{ event.start|day }}</small></a>
+{% else %}<p class="empty">No outstanding event alerts.</p>{% endfor %}</div>
+{% endif %}

@@ -47,3 +47,193 @@ document.querySelectorAll('[data-linked-prediction]').forEach(hint => {
     hint.textContent = predictedTotal ? 'Predicted total: ' + predictedTotal + (predictedUnits ? ' (' + predictedUnits + ')' : '') : '';
   });
 });
+
+const chatDialog = document.querySelector('#studio-chat');
+const chatToggle = document.querySelector('[data-chat-toggle]');
+if (chatDialog && chatToggle && typeof chatDialog.showModal === 'function') {
+  const content = chatDialog.querySelector('[data-chat-content]');
+  const status = chatDialog.querySelector('[data-chat-status]');
+  const badge = chatToggle.querySelector('[data-chat-badge]');
+  const drafts = new Map();
+  let view = 'chat';
+  let peer;
+  let generation = 0;
+  let loading = false;
+  let sending = false;
+  let reading = false;
+  let timer;
+
+  const notify = text => {
+    status.textContent = text;
+    status.hidden = !text;
+  };
+  const updateBadge = count => {
+    badge.textContent = count;
+    badge.hidden = Number(count) === 0;
+    chatToggle.setAttribute('aria-label', 'Studio inbox, ' + count + ' open items and alerts');
+  };
+  const atBottom = feed => !feed || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 35;
+  const composer = () => content.querySelector('.chat-compose textarea');
+  const rememberDraft = () => {
+    if (view === 'chat' && peer && composer()) drafts.set(peer, composer().value);
+  };
+  const post = async data => {
+    const response = await fetch(content.dataset.post, {method:'POST', body:data});
+    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
+      throw new Error('Chat request failed');
+    }
+    return response.json();
+  };
+  async function markRead() {
+    const meta = content.querySelector('[data-chat-meta]');
+    if (reading || !chatDialog.open || document.hidden || sending || view !== 'chat' ||
+        !meta || meta.dataset.through === '0' || !atBottom(content.querySelector('[data-chat-feed]'))) return;
+    reading = true;
+    const through = meta.dataset.through;
+    const payload = new URLSearchParams({csrf:content.dataset.csrf, panel:'1', action:'read_thread',
+      peer:meta.dataset.peer, through});
+    try {
+      const {count} = await post(payload);
+      if (content.contains(meta)) {
+        meta.dataset.through = '0';
+        updateBadge(count);
+      }
+    } catch {
+      // The next refresh can retry without changing the message history.
+    } finally {
+      reading = false;
+    }
+  }
+  async function load({refresh = false, focusComposer = false, scrollToLatest = false} = {}) {
+    if (refresh && (loading || sending || !chatDialog.open || document.hidden)) return;
+    const requestNumber = ++generation;
+    loading = true;
+    const params = new URLSearchParams({view});
+    if (peer) params.set('peer', peer);
+    try {
+      const response = await fetch(content.dataset.url + '?' + params, {cache:'no-store'});
+      if (!response.ok) throw new Error('Chat did not load');
+      const fragment = document.createElement('template');
+      fragment.innerHTML = await response.text();
+      const meta = fragment.content.querySelector('[data-chat-meta]');
+      if (!meta) throw new Error('Chat did not load');
+      if (requestNumber !== generation || !chatDialog.open) return;
+      const oldFeed = content.querySelector('[data-chat-feed]');
+      const newFeed = fragment.content.querySelector('[data-chat-feed]');
+      const followLatest = atBottom(oldFeed);
+      peer = meta.dataset.peer;
+      updateBadge(meta.dataset.count);
+      if (refresh && oldFeed && newFeed) {
+        if (view === 'chat' || !oldFeed.contains(document.activeElement)) {
+          if (oldFeed.innerHTML !== newFeed.innerHTML) {
+            const previousTop = oldFeed.scrollTop;
+            oldFeed.replaceChildren(...newFeed.childNodes);
+            oldFeed.scrollTop = view === 'chat' && followLatest ? oldFeed.scrollHeight : previousTop;
+          }
+        }
+        content.querySelector('[data-chat-meta]')?.replaceWith(meta);
+        const currentSelect = content.querySelector('[data-chat-peer]');
+        const incomingSelect = fragment.content.querySelector('[data-chat-peer]');
+        if (currentSelect && incomingSelect && document.activeElement !== currentSelect &&
+            currentSelect.innerHTML !== incomingSelect.innerHTML) {
+          currentSelect.replaceChildren(...incomingSelect.childNodes);
+          currentSelect.value = peer;
+        }
+      } else {
+        content.replaceChildren(fragment.content);
+        if (composer()) {
+          composer().value = drafts.get(peer) || '';
+          if (focusComposer) composer().focus();
+        }
+        const feed = content.querySelector('[data-chat-feed]');
+        if (feed && (view === 'chat' || scrollToLatest)) feed.scrollTop = feed.scrollHeight;
+      }
+      if (!refresh) notify('');
+      markRead();
+    } catch {
+      if (requestNumber === generation && !refresh) notify('Could not load the inbox. Close it and try again.');
+    } finally {
+      if (requestNumber === generation) loading = false;
+    }
+  }
+  chatToggle.setAttribute('aria-haspopup', 'dialog');
+  chatToggle.setAttribute('aria-controls', 'studio-chat');
+  chatToggle.addEventListener('click', event => {
+    event.preventDefault();
+    if (chatDialog.open) return;
+    chatDialog.showModal();
+    notify('Loading inbox…');
+    load();
+    timer = window.setInterval(() => load({refresh:true}), 8000);
+  });
+  chatDialog.addEventListener('close', () => {
+    rememberDraft();
+    clearInterval(timer);
+    generation++;
+    loading = false;
+    chatToggle.focus();
+  });
+  chatDialog.addEventListener('click', event => {
+    const tab = event.target.closest('[data-chat-tab]');
+    if (tab && tab.dataset.chatTab !== view && !sending) {
+      rememberDraft();
+      view = tab.dataset.chatTab;
+      chatDialog.querySelectorAll('[data-chat-tab]').forEach(button =>
+        button.setAttribute('aria-pressed', String(button === tab)));
+      notify('Loading…');
+      content.replaceChildren();
+      load();
+    }
+    if (event.target === chatDialog) {
+      const bounds = chatDialog.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX > bounds.right ||
+          event.clientY < bounds.top || event.clientY > bounds.bottom) chatDialog.close();
+    }
+  });
+  content.addEventListener('change', event => {
+    if (event.target.matches('[data-chat-peer]') && !sending) {
+      rememberDraft();
+      peer = event.target.value;
+      load();
+    }
+  });
+  content.addEventListener('scroll', event => {
+    if (event.target.matches('[data-chat-feed]')) markRead();
+  }, true);
+  content.addEventListener('submit', async event => {
+    if (!event.target.matches('[data-chat-form]')) return;
+    event.preventDefault();
+    if (sending || loading) return;
+    const form = event.target;
+    if (form.elements.kind?.value === 'Reminder' && !form.elements.due.value) {
+      notify('Choose a due date for this reminder.');
+      form.elements.due.focus();
+      return;
+    }
+    const payload = new FormData(form);
+    if (payload.has('body') && !payload.get('body').trim()) {
+      notify('Enter a message or task before sending.');
+      return;
+    }
+    const button = form.querySelector('button');
+    const sentMessage = form.matches('.chat-compose');
+    const recipient = payload.get('recipient');
+    sending = true;
+    button.disabled = true;
+    try {
+      const {count} = await post(payload);
+      updateBadge(count);
+      if (sentMessage) {
+        drafts.delete(recipient);
+        form.reset();
+      }
+      sending = false;
+      if (chatDialog.open) await load({focusComposer:sentMessage});
+    } catch {
+      notify('Could not save. Check your connection and try again.');
+    } finally {
+      sending = false;
+      button.disabled = false;
+    }
+  });
+}

@@ -69,6 +69,7 @@ def db():
             kind TEXT NOT NULL, body TEXT NOT NULL, due TEXT, created TEXT NOT NULL, done INTEGER DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS inbox_recipient ON inbox(recipient,done);
+        CREATE INDEX IF NOT EXISTS inbox_participants ON inbox(sender,recipient,kind,id);
         CREATE TABLE IF NOT EXISTS audit(event INTEGER, actor TEXT, action TEXT, at TEXT);
         INSERT OR IGNORE INTO categories VALUES ('Staff'),('Stock'),('Talent'),('Production'),('Marketing'),('Security'),('Venue'),('Other');
         """)
@@ -123,6 +124,13 @@ def money(cents):
 @app.template_filter('day')
 def day(value):
     return date.fromisoformat(value[:10]).strftime('%d %b %Y')
+
+@app.template_filter('chat_time')
+def chat_time(value):
+    if len(value) == 10:
+        return day(value)
+    return datetime.fromisoformat(value).strftime('%d %b %Y, %H:%M')
+
 
 def field(name, required=False):
     value = request.form.get(name, '').strip()
@@ -647,7 +655,7 @@ def inbox():
     con = db()
     user_id = g.user['id']
     if request.method == 'POST':
-        action = choice('action', ['send', 'complete', 'reopen'])
+        action = choice('action', ['send', 'complete', 'reopen', 'read_thread'])
         with con:
             if action == 'send':
                 kind = choice('kind', ['Message','To-do','Reminder'])
@@ -657,10 +665,16 @@ def inbox():
                 if not recipient or (kind == 'Reminder' and not due):
                     abort(400, 'Choose an active recipient and a date for reminders.')
                 con.execute('INSERT INTO inbox(sender,recipient,kind,body,due,created) VALUES (?,?,?,?,?,?)',
-                            (user_id,recipient['id'],kind,field('body',True),due,today().isoformat()))
+                            (user_id,recipient['id'],kind,field('body',True),due,
+                             datetime.now(ZoneInfo('Africa/Johannesburg')).isoformat(timespec='seconds')))
+            elif action == 'read_thread':
+                con.execute("UPDATE inbox SET done=1 WHERE recipient=? AND sender=? AND kind='Message' AND id<=? AND done=0",
+                            (user_id, field('peer', True), field('through', True)))
             else:
                 con.execute('UPDATE inbox SET done=? WHERE id=? AND recipient=?',
                             (int(action == 'complete'), field('id', True), user_id))
+        if request.form.get('panel') == '1':
+            return {'count': inbox_count()+len(outstanding_events())}
         return redirect(url_for('inbox'))
     people = con.execute('SELECT id,email FROM users WHERE active=1 ORDER BY email').fetchall()
     received = con.execute('SELECT inbox.*, users.email FROM inbox JOIN users ON users.id=inbox.sender '
@@ -669,6 +683,47 @@ def inbox():
                        'WHERE sender=? AND recipient!=? ORDER BY id DESC', (user_id,user_id)).fetchall()
     return render_template('main.html', page='inbox', people=people, received=received, sent=sent,
                            alerts=outstanding_events())
+
+
+@app.get('/inbox/panel')
+def inbox_panel():
+    con = db()
+    uid = g.user['id']
+    view = request.args.get('view', 'chat')
+    if view not in ('chat','tasks','alerts'):
+        abort(400)
+    peers = con.execute('''
+        WITH conversations AS (
+            SELECT CASE WHEN sender = :uid THEN recipient ELSE sender END AS peer,
+                   MAX(id) AS latest,
+                   SUM(CASE WHEN recipient = :uid AND done = 0 THEN 1 ELSE 0 END) AS unread
+            FROM inbox WHERE kind='Message' AND (sender=:uid OR recipient=:uid)
+            GROUP BY peer
+        )
+        SELECT users.id, email, active, latest, COALESCE(unread,0) AS unread
+        FROM users LEFT JOIN conversations ON users.id=conversations.peer
+        WHERE users.active=1 OR conversations.latest IS NOT NULL
+        ORDER BY unread DESC, latest DESC, email
+    ''', {'uid': uid}).fetchall()
+    peer_id = request.args.get('peer', type=int)
+    peer = next((person for person in peers if person['id']==peer_id), None)
+    if peer is None:
+        peer = next((person for person in peers if person['id']!=uid), g.user)
+    if view == 'chat':
+        messages = con.execute('''
+            SELECT * FROM inbox WHERE kind='Message' AND
+            ((sender=? AND recipient=?) OR (sender=? AND recipient=?)) ORDER BY id
+        ''', (uid,peer['id'],peer['id'],uid)).fetchall()
+        unread_through = max((msg['id'] for msg in messages if msg['recipient']==uid and not msg['done']), default=0)
+    else:
+        messages = con.execute('''
+            SELECT inbox.*, s.email AS sender_email, r.email AS recipient_email
+            FROM inbox JOIN users s ON s.id=inbox.sender JOIN users r ON r.id=inbox.recipient
+            WHERE kind!='Message' AND (sender=? OR recipient=?) ORDER BY done, due IS NULL, due, id DESC
+        ''', (uid,uid)).fetchall() if view=='tasks' else []
+        unread_through = 0
+    return render_template('inbox_panel.html', view=view, peers=peers, peer=peer,
+                           messages=messages, unread_through=unread_through, alerts=outstanding_events())
 
 
 @app.get('/events/<int:eid>/report.pdf')

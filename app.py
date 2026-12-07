@@ -51,6 +51,7 @@ organizers = ['Venue Defected Studio', 'WET Productions', 'We Techno Productions
 legacy_organizer = 'WET Productions / We Techno Productions PTY'
 statuses = ['Draft', 'Enquiry', 'Pending deposit', 'Confirmed', 'Completed', 'Cancelled']
 methods = ['EFT', 'Cash', 'Yoco']
+expense_methods = ['Cash', 'EFT']
 
 def db():
     if 'db' not in g:
@@ -114,7 +115,7 @@ def finance_form_error(error):
 @app.context_processor
 def context():
     return dict(inbox_count=inbox_count() if g.user else 0,
-                alert_count=len(outstanding_events()) if g.user else 0, types=types, organizers=organizers, statuses=statuses, methods=methods,
+                alert_count=len(outstanding_events()) if g.user else 0, types=types, organizers=organizers, statuses=statuses, methods=methods, expense_methods=expense_methods,
                 legacy_organizer=legacy_organizer, categories=[r[0] for r in db().execute('SELECT name FROM categories ORDER BY name')],
                 editable=bool(g.user and g.user['role'] != 'Viewer'), today=today().isoformat())
 
@@ -165,6 +166,14 @@ def rand_amount():
     if not re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,2})?', raw):
         abort(400, 'Enter the amount in rand, for example 1250.50 or 1 250,50.')
     return int(Decimal(raw) * 100)
+
+
+def expense_payment_details(existing):
+    method = field('method') if 'method' in request.form else existing.get('method', '')
+    if method and method not in expense_methods:
+        abort(400, 'Choose Cash or EFT for the expense payment.')
+    notes = field('payment_notes') if 'payment_notes' in request.form else existing.get('payment_notes','')
+    return dict(method=method, payment_notes=notes)
 
 
 def expense_details(kind):
@@ -544,6 +553,7 @@ def event_page(eid):
                     payment = dict(prediction, id=secrets.token_hex(8), kind='expense', amount=paid,
                                    forecast_id=prediction['id'], date=today().isoformat(), file=None)
                     e['entries'].append(payment)
+                payment.update(expense_payment_details(payment))
                 attachment_id = upload(eid)
                 if attachment_id:
                     if payment.get('file'):
@@ -581,6 +591,8 @@ def event_page(eid):
                     if not kind.startswith('forecast'):
                         row['date'] = iso('date')
                     row['file'] = upload(eid) or (old and old.get('file'))
+                    if kind=='expense':
+                        row.update(expense_payment_details(old or {}))
                     if kind=='income':
                         row['method'] = choice('method',methods)
                         row['reference'] = field('reference')
@@ -748,6 +760,8 @@ def event_report(eid):
             parts.append(row['description'])
         if row.get('quantity'):
             parts.append(f"{row['quantity']} × {money(row['unit_cost'])}")
+        if row.get('payment_notes'):
+            parts.append('Payment notes: ' + row['payment_notes'])
         return ' · '.join(parts)
 
     rows = [[kinds[row['kind']],line_details(row),row['category'] or row.get('payee',''),row['method'],

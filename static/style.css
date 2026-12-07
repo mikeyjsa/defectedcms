@@ -74,3 +74,5 @@ label{display:grid;gap:6px;font-size:13px;font-weight:650;min-width:0}input,sele
 .overview-profit th,.overview-profit td{background:#fff3e8;font-weight:700}.overview-note{padding:10px 15px}
 .overview-photo{padding:12px}.overview-photo img{display:block;width:100%;max-height:280px;object-fit:contain;border-radius:8px;background:var(--paper)}
 @media(max-width:760px){.overview-grid{grid-template-columns:1fr;gap:0}}
+
+.paid-form{grid-template-columns:repeat(2,minmax(0,1fr))}.paid-form .paid-notes{grid-column:1/-1}.paid-form>button{justify-self:start;width:max-content}

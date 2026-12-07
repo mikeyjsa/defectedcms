@@ -26,6 +26,8 @@
 {% if estimated %}<label>Predicted total<output class="expense-total" data-expense-total>{{ row.amount|default(none)|money }}</output></label>
 {% else %}{{ input('amount','Actual total (ZAR)',row.amount / 100 if row.amount is defined else '', 'number',true) }}{% endif %}
 {{ input('payee','Supplier or payee',row.payee or prediction.payee) }}
+{% if kind=='expense' %}{{ select('method','Paid by',expense_methods,row.method,'Select a payment method') }}
+<label class="expense-description">Payment notes<textarea name="payment_notes" rows="2">{{ row.payment_notes }}</textarea></label>{% endif %}
 {% else %}
 {{ input('name','Description',row.name or prediction.name,required=true) }}
 <label>Amount (ZAR)<input name="amount" type="text" inputmode="decimal" maxlength="24" value="{{ '%.2f'|format(row.amount / 100) if row.amount is defined else '' }}" required></label>
@@ -120,10 +122,14 @@
 {% set linked=payments|selectattr('forecast_id','defined')|selectattr('forecast_id','equalto',estimate.id)|list %}
 <div class="transaction actual-expense-row" id="paid-{{ estimate.id }}">
 <div><strong>{{ estimate.name }}</strong><small>{{ estimate.category }} · Predicted {{ estimate.amount|money }}</small>
-{% for payment in linked if payment.file %}<small><a href="{{ url_for('attachment',fid=payment.file) }}">{{ files[payment.file] }}</a></small>{% endfor %}</div>
+{% for payment in linked %}{% if payment.method %}<small>Paid by {{ payment.method }}</small>{% endif %}
+{% if payment.payment_notes %}<p class="expense-note">Payment notes: {{ payment.payment_notes }}</p>{% endif %}
+{% if payment.file %}<small><a href="{{ url_for('attachment',fid=payment.file) }}">{{ files[payment.file] }}</a></small>{% endif %}{% endfor %}</div>
 {% if editable and not e.closed and linked|length <= 1 %}
 <form method="post" enctype="multipart/form-data" class="paid-form" action="{{ url_for('event_page',eid=e.id,tab='expense') }}">{{ hidden('expense_paid') }}<input type="hidden" name="forecast_id" value="{{ estimate.id }}">
 <label>Final amount paid (ZAR)<input name="amount" type="text" inputmode="decimal" maxlength="24" value="{{ '%.2f'|format(linked[0].amount / 100) if linked else '' }}" required></label>
+{{ select('method','Paid by',expense_methods,linked[0].method if linked else '', 'Select a payment method') }}
+<label class="paid-notes">Payment notes<textarea name="payment_notes" rows="2" maxlength="3000">{{ linked[0].payment_notes if linked else '' }}</textarea></label>
 <button class="primary">{{ 'Update paid amount' if linked else 'Save paid amount' }}</button>
 <details><summary>Attach proof of payment</summary><label>Invoice or receipt<input name="attachment" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label></details></form>
 {% else %}<div><small>Final amount paid</small><strong>{{ (linked|sum(attribute='amount') if linked else none)|money }}</strong></div>{% endif %}

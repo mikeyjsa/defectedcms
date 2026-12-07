@@ -43,7 +43,9 @@ volume unless the host supplies a stable environment secret.
   paid expenses accept common rand formats, and finance errors appear on the tab. Expenses have a category, title,
   description, quantity, unit cost, and total. The server calculates predicted
   totals from quantity and unit cost and rounds to cents. The actual form shows
-  the linked prediction and accepts the real total independently. Existing
+  the linked prediction and accepts the real total independently. Actual
+  expenses can record Cash or EFT and payment notes. Overview and the event
+  PDF include both fields. Existing
   lump-sum entries still work. Expense categories are configurable.
   Quotes, receipts, invoices, and proof of payment can accompany either entry.
   Completed events can be financially closed or reopened. Cloning copies event

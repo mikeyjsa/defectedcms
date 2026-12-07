@@ -34,7 +34,10 @@
     {% for row in e.entries %}
     <tr><td><a class="event-link" href="?tab={{ 'expense' if row.kind.endswith('expense') else 'income' }}">{{ row.name }}</a>
         {% if row.description %}<small class="expense-note">{{ row.description }}</small>{% endif %}
-        {% set info=[row.category,row.payee,row.method,row.reference]|select|join(' · ') %}
+        {% if row.kind=='expense' and row.method %}<small>Paid by {{ row.method }}</small>{% endif %}
+        {% if row.payment_notes %}<small class="expense-note">Payment notes: {{ row.payment_notes }}</small>{% endif %}
+        {% if row.forecast_id in predictions %}<small>Linked prediction: {{ predictions[row.forecast_id].name }} · {{ predictions[row.forecast_id].amount|money }}</small>{% endif %}
+        {% set info=[row.category,row.payee,row.method if row.kind!='expense' else '',row.reference]|select|join(' · ') %}
         {% if info or row.quantity %}<small>{{ info }}{% if info and row.quantity %} · {% endif %}{% if row.quantity %}{{ row.quantity }} × {{ row.unit_cost|money }}{% endif %}</small>{% endif %}
       </td><td>{{ {'forecast_income':'Predicted income','forecast_expense':'Predicted expense','income':'Actual income','expense':'Actual expense'}[row.kind] }}</td>
       <td>{{ row.amount|money }}</td><td>{{ row.date|day if row.date else '—' }}</td>

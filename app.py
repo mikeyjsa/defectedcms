@@ -416,6 +416,20 @@ def event_by_id(event_id):
         abort(404)
     return dict(json.loads(row[0]), id=event_id)
 
+def overview_lines(entries, predictions):
+    grouped = {key: [] for key in predictions}
+    standalone = []
+    for entry in entries:
+        if entry['kind'].startswith('forecast_'):
+            continue
+        key = entry.get('forecast_id')
+        if key in predictions and predictions[key]['kind'] == 'forecast_' + entry['kind']:
+            grouped[key].append(entry)
+        else:
+            standalone.append((None, [entry]))
+    return [(prediction, grouped[key]) for key, prediction in predictions.items()] + standalone
+
+
 def totals(event):
     result = {k: 0 for k in ('income', 'expense', 'forecast_income', 'forecast_expense')}
     present = set()
@@ -709,8 +723,9 @@ def event_page(eid):
     e = event_by_id(eid)
     files = {r['id']:r['name'] for r in con.execute('SELECT id,name FROM files WHERE event=?',(eid,))}
     history = con.execute('SELECT * FROM audit WHERE event=? ORDER BY rowid DESC',(eid,)).fetchall()
+    predictions = {r['id']: r for r in e['entries'] if r['kind'].startswith('forecast_')}
     return render_template('main.html', page='event', e=e, tab=tab, t=totals(e), files=files, history=history,
-                           predictions={r['id']: r for r in e['entries'] if r['kind'].startswith('forecast_')})
+                           predictions=predictions, paired_lines=overview_lines(e['entries'], predictions))
 
 @app.get('/documents/<int:fid>/view')
 def view_document(fid):

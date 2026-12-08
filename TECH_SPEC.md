@@ -33,7 +33,10 @@ volume unless the host supplies a stable environment secret.
   Calendar status labels and colours distinguish enquiries, pending deposits,
   confirmed events, and other statuses. Opening an event shows the Overview
   first, with logistics, client, attendance, notes, image, predicted and
-  actual finances, line items, and attachments. Editing stays in the
+  actual finances, line items, and attachments. The Overview pairs each
+  prediction with its linked actual entries on one row. Multiple linked
+  payments are totalled there with their details retained. Unlinked actuals
+  remain visible on separate rows. Editing stays in the
   corresponding tabs. Overview links directly to recording income and adding
   an expense, with the relevant form opened. Additional event fields are grouped
   into an expandable section. Organizers include Venue Defected Studio, WET Productions, and We Techno

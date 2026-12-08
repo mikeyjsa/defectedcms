@@ -35,20 +35,27 @@
 </div>
 <section class="panel">
   <div class="panel-head"><h2>Income and expense breakdown</h2></div>
-  <div class="scroll"><table><thead><tr><th scope="col">Item</th><th scope="col">Type</th><th scope="col">Amount</th><th scope="col">Date</th><th scope="col">Supporting file</th></tr></thead><tbody>
-    {% for row in e.entries %}
-    <tr><td><a class="event-link" href="?tab={{ 'expense' if row.kind.endswith('expense') else 'income' }}">{{ row.name }}</a>
-        {% if row.description %}<small class="expense-note">{{ row.description }}</small>{% endif %}
-        {% if row.kind=='expense' and row.method %}<small>Paid by {{ row.method }}</small>{% endif %}
-        {% if row.payment_notes %}<small class="expense-note">Payment notes: {{ row.payment_notes }}</small>{% endif %}
-        {% if row.forecast_id in predictions %}<small>Linked prediction: {{ predictions[row.forecast_id].name }} · {{ predictions[row.forecast_id].amount|money }}</small>{% endif %}
-        {% set info=[row.category,row.payee,row.method if row.kind!='expense' else '',row.reference]|select|join(' · ') %}
-        {% if info or row.quantity %}<small>{{ info }}{% if info and row.quantity %} · {% endif %}{% if row.quantity %}{{ row.quantity }} × {{ row.unit_cost|money }}{% endif %}</small>{% endif %}
-      </td><td>{{ {'forecast_income':'Predicted income','forecast_expense':'Predicted expense','income':'Actual income','expense':'Actual expense'}[row.kind] }}</td>
-      <td>{{ row.amount|money }}</td><td>{{ row.date|day if row.date else '—' }}</td>
-      <td>{% if row.file and row.file in files %}<a href="{{ url_for('attachment',fid=row.file) }}">{{ files[row.file] }}</a>{% else %}—{% endif %}</td></tr>
-    {% else %}<tr><td colspan="5" class="empty">No income or expenses recorded.</td></tr>{% endfor %}
-  </tbody></table></div>
+  <div class="scroll"><table class="overview-line-items">
+<thead><tr><th scope="col">Item</th><th scope="col">Predicted</th><th scope="col">Actual</th><th scope="col">Payment details</th></tr></thead>
+<tbody>{% for prediction,payments in paired_lines %}
+{% set item=prediction or payments[0] %}
+{% set expense=item.kind.endswith('expense') %}
+<tr><td><a class="event-link" href="?tab={{ 'expense' if expense else 'income' }}{% if expense and prediction %}#paid-{{ prediction.id }}{% endif %}">{{ item.name }}</a>
+<small>{{ 'Expense' if expense else 'Income' }}{% if item.category %} · {{ item.category }}{% endif %}{% if item.payee %} · {{ item.payee }}{% endif %}</small>
+{% if item.description %}<small class="expense-note">{{ item.description }}</small>{% endif %}
+{% if item.quantity %}<small>{{ item.quantity }} × {{ item.unit_cost|money }}</small>{% endif %}
+{% if prediction and prediction.file in files %}<small><a href="{{ url_for('attachment',fid=prediction.file) }}">{{ files[prediction.file] }}</a></small>{% endif %}
+</td><td>{{ (prediction.amount if prediction else none)|money }}</td>
+<td>{{ (payments|sum(attribute='amount') if payments else none)|money }}</td>
+<td>{% for payment in payments %}<div class="overview-payment">
+{% if payment.name != item.name %}<strong>{{ payment.name }}</strong>{% endif %}
+{% if payments|length > 1 %}<small>{{ payment.amount|money }}</small>{% endif %}
+{% if payment.description and payment.description != item.description %}<small class="expense-note">{{ payment.description }}</small>{% endif %}
+{% if payment.date or payment.method or payment.reference %}<small>{{ [payment.date|day if payment.date else '', 'Paid by ' ~ payment.method if expense and payment.method else payment.method, payment.reference]|select|join(' · ') }}</small>{% endif %}
+{% if payment.payment_notes %}<small class="expense-note">Payment notes: {{ payment.payment_notes }}</small>{% endif %}
+{% if payment.file in files %}<small><a href="{{ url_for('attachment',fid=payment.file) }}">{{ files[payment.file] }}</a></small>{% endif %}
+</div>{% else %}—{% endfor %}</td></tr>
+{% else %}<tr><td colspan="4" class="empty">No income or expenses recorded.</td></tr>{% endfor %}</tbody></table></div>
 </section>
 <section class="panel">
   <div class="panel-head"><h2>Event files</h2><a href="?tab=files">View files →</a></div>

@@ -16,13 +16,21 @@
 {% macro entry_form(kind,row={},prediction={}) %}<form method="post" enctype="multipart/form-data" class="entry-form" action="{{ url_for('event_page',eid=e.id,tab=tab) }}">{{ hidden('inventory') }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="id" value="{{ row.id }}">
 <div class="fields">
 {% if kind.endswith('expense') %}
+{% if kind=='forecast_expense' and (staff_options or row.staff) %}
+<label>Staff member (optional)<select name="staff_id" data-staff-select><option value="">No staff member</option>
+{% for person in staff_options %}
+<option value="{{ person.id }}" data-name="{{ person.name }}" data-position="{{ person.position }}" data-rate="{{ '%.2f'|format(person.rate / 100) }}" data-basis="{{ person.rate_type }}" {% if row.staff and row.staff.id==person.id %}selected{% endif %}>{{ person.name }} · {{ person.position }} · {{ person.rate|money }} {{ '/ hour' if person.rate_type=='Hourly' else 'once-off' }}</option>
+{% endfor %}
+{% if row.staff and row.staff.id not in staff_options|map(attribute='id')|list %}<option value="{{ row.staff.id }}" data-basis="{{ row.staff.rate_type }}" selected>{{ row.staff.name }} · Archived</option>{% endif %}
+</select></label>
+{% endif %}
 {{ select('category','Expense category',categories+([row.category] if row.category and row.category not in categories else []),row.category or prediction.category) }}
 {{ input('name','Title',row.name or prediction.name,required=true) }}
 <label class="expense-description">Description<textarea name="description" rows="2">{{ row.description if row else prediction.description }}</textarea></label>
 {% set estimated=kind=='forecast_expense' %}
 {% set quantity=row.quantity if row.quantity is defined else ('1' if estimated else '') %}
 {% set unit_cost=row.unit_cost / 100 if row.unit_cost is defined else (row.amount / 100 if estimated and row.amount is defined else '') %}
-<label>Quantity<input name="quantity" type="number" min="0.001" max="1000000" step="0.001" value="{{ quantity }}" {{ 'required' if estimated }}></label>
+<label><span data-quantity-label>{{ 'Hours' if row.staff and row.staff.rate_type=='Hourly' else 'Quantity' }}</span><input name="quantity" type="number" min="0.001" max="1000000" step="0.001" value="{{ quantity }}" {{ 'required' if estimated }}></label>
 <label>Unit cost (ZAR)<input name="unit_cost" type="number" min="0" step="0.01" value="{{ unit_cost }}" {{ 'required' if estimated }}></label>
 {% if estimated %}<label>Predicted total<output class="expense-total" data-expense-total>{{ row.amount|default(none)|money }}</output></label>
 {% else %}{{ input('amount','Actual total (ZAR)',row.amount / 100 if row.amount is defined else '', 'number',true) }}{% endif %}
@@ -43,10 +51,10 @@
 {% endif %}
 <label>Invoice, quote, receipt or proof of payment<input name="attachment" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label>
 </div><button class="primary">{{ 'Save changes' if row else 'Add entry' }}</button></form>{% endmacro %}
-{% set titles={'dashboard':'Dashboard','calendar':'Calendar','new':'New event','event':e.name if e is defined else '', 'reports':'Reports','team':'Team settings','settings':'Settings','inbox':'Studio inbox','documents':'Documents','general_expenses':'General Expenses'} %}
+{% set titles={'dashboard':'Dashboard','calendar':'Calendar','new':'New event','event':e.name if e is defined else '', 'reports':'Reports','team':'Team settings','settings':'Settings','staff':'Staff','inbox':'Studio inbox','documents':'Documents','general_expenses':'General Expenses'} %}
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ titles[page] }} · Defected Studio</title><link rel="stylesheet" href="/static/style.css"><link rel="icon" href="/static/logo.png"></head>
 <body><aside class="sidebar"><a href="/" class="brand"><img src="/static/logo.png" alt="Defected Studio"></a><nav aria-label="Main navigation">
-{% for key,href,label,icon in [('dashboard','/','Dashboard','◫'),('calendar','/calendar','Calendar','▦'),('general_expenses','/general-expenses','General Expenses','↘'),('reports','/reports','Reports','▤'),('documents','/documents','Documents','▱'),('team','/team','Team settings','⚙'),('settings','/settings','Settings','⚙')] %}
+{% for key,href,label,icon in [('dashboard','/','Dashboard','◫'),('calendar','/calendar','Calendar','▦'),('general_expenses','/general-expenses','General Expenses','↘'),('staff','/staff','Staff','♙'),('reports','/reports','Reports','▤'),('documents','/documents','Documents','▱'),('team','/team','Team settings','⚙'),('settings','/settings','Settings','⚙')] %}
 {% if (key!='team' or g.user.role=='Admin') and (key!='settings' or g.user.role=='Manager' or g.user.role=='Admin' and page=='settings') %}<a href="{{ href }}" class="{{ 'active' if page==key or key=='calendar' and page in ('event','new') }}"><span aria-hidden="true">{{ icon }}</span>{{ label }}</a>{% endif %}{% endfor %}</nav>
 <div class="profile"><span class="avatar">{{ g.user.email[0]|upper }}</span><div><strong>{{ g.user.email.split('@')[0] }}</strong><small>{{ g.user.role }}</small></div><form action="/logout" method="post">{{ hidden() }}<button class="signout" aria-label="Sign out" title="Sign out">↪</button></form></div></aside>
 <main><header class="top"><span>Studio management <b>/</b> {{ titles[page] }}</span><span class="timezone">Cape Town · ZAR</span></header><div class="content">
@@ -96,6 +104,8 @@
 {% elif tab=='history' %}<section class="panel pad"><h2>Activity history</h2>{% for item in history %}<div class="transaction"><strong>{{ item.action }}</strong><small>{{ item.actor }} · {{ item.at|replace('T',' ') }}</small></div>{% endfor %}</section>{% endif %}
 
 {% elif page=='general_expenses' %}{% include 'general_expenses.html' %}
+
+{% elif page=='staff' %}{% include 'staff.html' %}
 
 {% elif page=='reports' %}
 <section class="panel pad"><form method="get" class="filters report-filters">

@@ -247,3 +247,26 @@ function openLinkedDetails() {
 }
 openLinkedDetails();
 window.addEventListener('hashchange', openLinkedDetails);
+
+document.querySelectorAll('[data-staff-select]').forEach(select => {
+  const form = select.form;
+  const title = form.elements.name;
+  const quantity = form.elements.quantity;
+  const unitCost = form.elements.unit_cost;
+  const label = form.querySelector('[data-quantity-label]');
+  let suggestedTitle = '';
+  select.addEventListener('change', () => {
+    const {name, position, rate, basis} = select.selectedOptions[0].dataset;
+    label.textContent = basis === 'Hourly' ? 'Hours' : 'Quantity';
+    if (!name || !rate) return;
+    const nextTitle = name + ' · ' + position;
+    if (!title.value || title.value === suggestedTitle) title.value = nextTitle;
+    suggestedTitle = nextTitle;
+    if (Array.from(form.elements.category.options).some(option => option.value === 'Staff')) {
+      form.elements.category.value = 'Staff';
+    }
+    if (basis === 'Once-off') quantity.value = '1';
+    unitCost.value = rate;
+    unitCost.dispatchEvent(new Event('input'));
+  });
+});

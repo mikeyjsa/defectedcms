@@ -1,0 +1,18 @@
+{% macro staff_form(person={}) %}
+<form method="post">{{ hidden('save') }}<input type="hidden" name="staff_id" value="{{ person.id }}">
+<div class="fields">
+<label>Name<input name="name" maxlength="120" value="{{ person.name }}" required></label>
+<label>Position<input name="position" maxlength="120" value="{{ person.position }}" required></label>
+{{ select('rate_type','Rate type',rate_types,person.rate_type) }}
+<label>Rate (ZAR)<input name="amount" type="text" inputmode="decimal" maxlength="24" value="{{ '%.2f'|format(person.rate / 100) if person else '' }}" required></label>
+</div><button class="primary">{{ 'Save changes' if person else 'Add staff member' }}</button></form>
+{% endmacro %}
+{% for kind,message in get_flashed_messages(with_categories=true) %}<p class="payment-feedback {{ kind }}" role="{{ 'alert' if kind=='error' else 'status' }}">{{ message }}</p>{% endfor %}
+<section class="panel pad"><h2>Staff rates</h2><p>Choose a staff member when adding a predicted event expense to use their saved rate.</p>
+{% if editable %}<details class="primary-disclosure"><summary>＋ Add staff member</summary>{{ staff_form() }}</details>{% endif %}
+{% for person in members %}<div class="transaction"><div><strong>{{ person.name }}</strong><small>{{ person.position }}{% if not person.active %} · Archived{% endif %}</small></div>
+<strong>{{ person.rate|money }} {{ '/ hour' if person.rate_type=='Hourly' else 'once-off' }}</strong>
+{% if editable %}<details><summary>Edit staff member</summary>{{ staff_form(person) }}
+<form method="post">{{ hidden('deactivate' if person.active else 'restore') }}<input type="hidden" name="staff_id" value="{{ person.id }}"><button>{{ 'Archive staff member' if person.active else 'Restore staff member' }}</button></form>
+</details>{% endif %}</div>
+{% else %}<p class="empty">No staff members added yet.</p>{% endfor %}</section>

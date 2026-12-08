@@ -7,6 +7,7 @@
 <article class="expense-item" id="paid-{{ estimate.id }}">
 <div class="expense-item-head">
 <div><strong>{{ estimate.name }}</strong><small>{{ estimate.category }}{% if estimate.quantity %} · {{ estimate.quantity }} × {{ estimate.unit_cost|money }}{% endif %}</small>
+{% if estimate.staff %}<small>{{ estimate.staff.name }} · {{ estimate.staff.position }} · {{ estimate.staff.rate_type }}</small>{% endif %}
 {% if estimate.description %}<p class="expense-note">{{ estimate.description }}</p>{% endif %}
 {% if estimate.file %}<small><a href="{{ url_for('attachment',fid=estimate.file) }}">{{ files[estimate.file] }}</a></small>{% endif %}
 {% for payment in linked %}{% if payment.method %}<small>Paid by {{ payment.method }}</small>{% endif %}
@@ -17,7 +18,7 @@
 {% if editable and not e.closed %}<div class="expense-item-actions">
 {% if linked|length <= 1 %}<details data-open-for-anchor><summary>{{ 'Edit payment' if linked else 'Record payment' }}</summary>
 <form method="post" enctype="multipart/form-data" class="paid-form" action="{{ url_for('event_page',eid=e.id,tab='expense') }}">{{ hidden('expense_paid') }}<input type="hidden" name="forecast_id" value="{{ estimate.id }}">
-<label>Final amount paid (ZAR)<input name="amount" type="text" inputmode="decimal" maxlength="24" value="{{ '%.2f'|format(linked[0].amount / 100) if linked else '' }}" required></label>
+<label>Final amount paid (ZAR)<input name="amount" type="text" inputmode="decimal" maxlength="24" value="{{ '%.2f'|format(linked[0].amount / 100) if linked else ('%.2f'|format(estimate.amount / 100) if estimate.staff else '') }}" required></label>
 {{ select('method','Paid by',expense_methods,linked[0].method if linked else '', 'Select a payment method') }}
 <details class="paid-notes"><summary>Notes or invoice</summary><label>Payment notes<textarea name="payment_notes" rows="2" maxlength="3000">{{ linked[0].payment_notes if linked else '' }}</textarea></label><label>Invoice or receipt<input name="attachment" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label></details>
 <button class="primary">{{ 'Update paid amount' if linked else 'Save paid amount' }}</button></form>

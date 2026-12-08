@@ -52,6 +52,7 @@ legacy_organizer = 'WET Productions / We Techno Productions PTY'
 statuses = ['Draft', 'Enquiry', 'Pending deposit', 'Confirmed', 'Completed', 'Cancelled']
 methods = ['EFT', 'Cash', 'Yoco']
 expense_methods = ['Cash', 'EFT']
+staff_rate_types = ['Hourly', 'Once-off']
 roles = ['Admin', 'Manager', 'Viewer']
 category_actions = ('category','rename_category','delete_category','restore_category')
 
@@ -66,6 +67,10 @@ def db():
         CREATE TABLE IF NOT EXISTS invites(token TEXT PRIMARY KEY, email TEXT, role TEXT, expires TEXT);
         CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, event INTEGER, name TEXT, data BLOB);
+        CREATE TABLE IF NOT EXISTS staff(
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL, position TEXT NOT NULL,
+            rate_type TEXT NOT NULL, rate INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1
+        );
         CREATE TABLE IF NOT EXISTS general_expenses(
             id INTEGER PRIMARY KEY, paid_on TEXT NOT NULL, title TEXT NOT NULL,
             category TEXT NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL,
@@ -121,18 +126,18 @@ def guard():
 @app.errorhandler(413)
 def finance_form_error(error):
     tab = request.args.get('tab')
-    general = request.endpoint == 'general_expenses'
-    if request.method != 'POST' or (not general and
+    standalone = request.endpoint in ('general_expenses','staff')
+    if request.method != 'POST' or (not standalone and
        (request.endpoint != 'event_page' or tab not in ('expense','income','budget'))):
         return error
     message = error.description
     if error.code == 413:
         message = 'Choose an attachment under 10 MB and try again.'
     elif message.startswith('Invalid form token'):
-        message = 'The form expired. Re-enter the amount and save it again.'
+        message = 'The form expired. Re-enter your changes and save again.'
     flash(message, 'error')
-    if general:
-        return redirect(url_for('general_expenses'), code=303)
+    if standalone:
+        return redirect(url_for(request.endpoint), code=303)
     return redirect(url_for('event_page', eid=request.view_args['eid'], tab=tab), code=303)
 
 def category_names(include_archived=False):
@@ -459,6 +464,52 @@ def event_by_id(event_id):
         abort(404)
     return dict(json.loads(row[0]), id=event_id)
 
+@app.route('/staff', methods=['GET','POST'])
+def staff():
+    con = db()
+    if request.method == 'POST':
+        ensure_editor()
+        action = choice('action', ['save','deactivate','restore'])
+        staff_id = field('staff_id')
+        with con:
+            con.execute('BEGIN IMMEDIATE')
+            if staff_id and not con.execute('SELECT 1 FROM staff WHERE id=?',(staff_id,)).fetchone():
+                abort(404)
+            if action == 'save':
+                name = field('name',True)
+                position = field('position',True)
+                if max(len(name),len(position)) > 120:
+                    abort(400, 'Keep the name and position to 120 characters each.')
+                values = (name, position, choice('rate_type',staff_rate_types), rand_amount())
+                if staff_id:
+                    con.execute('UPDATE staff SET name=?,position=?,rate_type=?,rate=? WHERE id=?',(*values,staff_id))
+                else:
+                    con.execute('INSERT INTO staff(name,position,rate_type,rate) VALUES (?,?,?,?)',values)
+                flash('Staff member saved.', 'success')
+            elif staff_id:
+                con.execute('UPDATE staff SET active=? WHERE id=?',(int(action=='restore'),staff_id))
+                flash('Staff member restored.' if action=='restore' else 'Staff member archived.', 'success')
+            else:
+                abort(400, 'Select a staff member first.')
+        return redirect(url_for('staff'), code=303)
+    members = con.execute('SELECT * FROM staff ORDER BY active DESC, name COLLATE NOCASE, id').fetchall()
+    return render_template('main.html', page='staff', members=members, rate_types=staff_rate_types)
+
+
+def staff_snapshot(existing):
+    if 'staff_id' not in request.form:
+        return existing
+    staff_id = field('staff_id')
+    if not staff_id:
+        return None
+    if existing and staff_id == str(existing['id']):
+        return existing
+    row = db().execute('SELECT id,name,position,rate_type,rate FROM staff WHERE id=? AND active=1',(staff_id,)).fetchone()
+    if row is None:
+        abort(400, 'Choose an active staff member.')
+    return dict(row)
+
+
 def overview_lines(entries, predictions):
     grouped = {key: [] for key in predictions}
     standalone = []
@@ -727,6 +778,8 @@ def event_page(eid):
                                name=field('name', True), category='', method='', reference='', date='', file=None)
                     if kind.endswith('expense'):
                         row.update(expense_details(kind))
+                        if kind == 'forecast_expense' or (old and old.get('staff')):
+                            row['staff'] = staff_snapshot((old or {}).get('staff'))
                         row['category'] = expense_category(old.get('category','') if old else '')
                         row['payee'] = field('payee')
                     else:
@@ -768,7 +821,8 @@ def event_page(eid):
     history = con.execute('SELECT * FROM audit WHERE event=? ORDER BY rowid DESC',(eid,)).fetchall()
     predictions = {r['id']: r for r in e['entries'] if r['kind'].startswith('forecast_')}
     return render_template('main.html', page='event', e=e, tab=tab, t=totals(e), files=files, history=history,
-                           predictions=predictions, paired_lines=overview_lines(e['entries'], predictions))
+                           predictions=predictions, paired_lines=overview_lines(e['entries'], predictions),
+                           staff_options=con.execute('SELECT * FROM staff WHERE active=1 ORDER BY name COLLATE NOCASE').fetchall())
 
 @app.get('/documents/<int:fid>/view')
 def view_document(fid):
@@ -900,6 +954,9 @@ def event_report(eid):
 
     def line_details(row):
         parts = [row['name']]
+        if row.get('staff'):
+            person = row['staff']
+            parts.append(f"{person['name']} ({person['position']}, {person['rate_type'].lower()})")
         if row.get('description'):
             parts.append(row['description'])
         if row.get('quantity'):

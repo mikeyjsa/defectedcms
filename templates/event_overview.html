@@ -42,6 +42,7 @@
 {% set expense=item.kind.endswith('expense') %}
 <tr><td><a class="event-link" href="?tab={{ 'expense' if expense else 'income' }}{% if expense and prediction %}#paid-{{ prediction.id }}{% endif %}">{{ item.name }}</a>
 <small>{{ 'Expense' if expense else 'Income' }}{% if item.category %} · {{ item.category }}{% endif %}{% if item.payee %} · {{ item.payee }}{% endif %}</small>
+{% if item.staff %}<small>{{ item.staff.name }} · {{ item.staff.position }} · {{ item.staff.rate_type }}</small>{% endif %}
 {% if item.description %}<small class="expense-note">{{ item.description }}</small>{% endif %}
 {% if item.quantity %}<small>{{ item.quantity }} × {{ item.unit_cost|money }}</small>{% endif %}
 {% if prediction and prediction.file in files %}<small><a href="{{ url_for('attachment',fid=prediction.file) }}">{{ files[prediction.file] }}</a></small>{% endif %}

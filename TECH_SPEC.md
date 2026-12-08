@@ -61,6 +61,13 @@ volume unless the host supplies a stable environment secret.
   Quotes, receipts, invoices, and proof of payment can accompany either entry.
   Completed events can be financially closed or reopened. Cloning copies event
   details and optionally predictions, with fresh transaction and attachment state.
+- Staff stores each person's name, position, and default hourly or once-off rate.
+  Owners and Managers can maintain the directory. Selecting staff in a predicted
+  event expense fills the current rate. Hourly expenses multiply by hours and
+  once-off expenses default to a quantity of one. The prediction can override the
+  rate, and the final payment starts with the estimate as an editable suggestion.
+  Staff identity and rate type are saved with the event expense, so directory
+  changes and archiving do not rewrite existing event costs.
 - General Expenses records venue overhead such as maintenance and setup
   outside individual events. It stores payment date, amount, category, payment
   method, supplier, notes, and an optional invoice or receipt. Managers and

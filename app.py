@@ -52,6 +52,8 @@ legacy_organizer = 'WET Productions / We Techno Productions PTY'
 statuses = ['Draft', 'Enquiry', 'Pending deposit', 'Confirmed', 'Completed', 'Cancelled']
 methods = ['EFT', 'Cash', 'Yoco']
 expense_methods = ['Cash', 'EFT']
+roles = ['Admin', 'Manager', 'Viewer']
+category_actions = ('category','rename_category','delete_category','restore_category')
 
 def db():
     if 'db' not in g:
@@ -333,22 +335,36 @@ def join(token):
             return redirect('/')
     return render_template('auth.html', title='Accept invitation', invite=invite)
 
+@app.route('/settings', methods=['GET','POST'])
+def settings():
+    ensure_editor()
+    con = db()
+    if request.method == 'POST':
+        if request.form.get('action') not in category_actions:
+            abort(403)
+        return update_category(con)
+    return render_template('main.html', page='settings',
+                           archived_categories=[r[0] for r in con.execute('SELECT name FROM archived_categories ORDER BY name')])
+
+
 @app.route('/team', methods=['GET','POST'])
 def team():
     if g.user['role'] != 'Admin':
         abort(403)
     con = db()
+    owner = con.execute("SELECT MIN(id) FROM users WHERE role='Admin'").fetchone()[0]
     link = None
-    if request.method == 'POST' and request.form.get('action') in ('category','rename_category','delete_category','restore_category'):
+    if request.method == 'POST' and request.form.get('action') in category_actions:
         return update_category(con)
     if request.method == 'POST':
         with con:
+            con.execute('BEGIN IMMEDIATE')
             action = field('action')
             if action == 'invite':
                 email = field('email', True).lower()
                 if '@' not in email or con.execute('SELECT 1 FROM users WHERE email=?', (email,)).fetchone():
                     abort(400, 'Enter an email that does not already have an account.')
-                role = choice('role', ['Manager', 'Viewer'])
+                role = choice('role', roles)
                 token = secrets.token_urlsafe(32)
                 con.execute('DELETE FROM invites WHERE email=?', (email,))
                 con.execute('INSERT INTO invites VALUES (?,?,?,?)', (sha256(token.encode()).hexdigest(),
@@ -359,11 +375,38 @@ def team():
                 link = (public_url.rstrip('/') + url_for('join', token=token)
                         if public_url else url_for('join', token=token, _external=True))
             elif action == 'update':
-                con.execute('UPDATE users SET role=?,active=? WHERE id=? AND role!=?',
-                            (choice('role', ['Manager','Viewer']), choice('active',['0','1']), field('id'), 'Admin'))
+                target = con.execute('SELECT id,email,role FROM users WHERE id=?', (field('id',True),)).fetchone()
+                if target is None:
+                    abort(404)
+                if target['id'] in (owner, g.user['id']):
+                    abort(403, 'The owner and your own admin access are protected.')
+                email = field('email',True).lower() if 'email' in request.form else target['email']
+                role = choice('role',roles)
+                active = choice('active',['0','1'])
+                if '@' not in email or con.execute('SELECT 1 FROM users WHERE email=? AND id!=?',
+                                                    (email,target['id'])).fetchone():
+                    flash('Enter a valid email that is not already in use.', 'error')
+                else:
+                    con.execute('UPDATE users SET email=?,role=?,active=? WHERE id=?',
+                                (email,role,active,target['id']))
+                    con.execute('DELETE FROM invites WHERE email=?', (email,))
+                    flash('User updated.', 'success')
+                return redirect(url_for('team', _anchor='team-access'), code=303)
+            elif action == 'revoke_invite':
+                con.execute('DELETE FROM invites WHERE email=?', (field('email',True),))
+                flash('Invitation revoked.', 'success')
+                return redirect(url_for('team', _anchor='pending-invites'), code=303)
             else:
                 abort(400)
-    return render_template('main.html', page='team', users=con.execute('SELECT * FROM users ORDER BY id').fetchall(), link=link,
+    return render_team(con, owner, link)
+
+
+def render_team(con, owner, link=None):
+    return render_template('main.html', page='team',
+                           users=con.execute('SELECT id,email,role,active FROM users ORDER BY id').fetchall(),
+                           invites=con.execute('SELECT email,role,expires FROM invites WHERE expires>? ORDER BY email',
+                                               (datetime.now().isoformat(),)).fetchall(),
+                           roles=roles, owner=owner, link=link,
                            archived_categories=[r[0] for r in con.execute('SELECT name FROM archived_categories ORDER BY name')])
 
 
@@ -371,7 +414,7 @@ def update_category(con):
     action = field('action')
     old = field('old')
     name = field('name')
-    destination = url_for('team', _anchor='expense-categories')
+    destination = url_for(request.endpoint, _anchor='expense-categories')
     with con:
         con.execute('BEGIN IMMEDIATE')
         active = category_names()

@@ -43,11 +43,11 @@
 {% endif %}
 <label>Invoice, quote, receipt or proof of payment<input name="attachment" type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf"></label>
 </div><button class="primary">{{ 'Save changes' if row else 'Add entry' }}</button></form>{% endmacro %}
-{% set titles={'dashboard':'Dashboard','calendar':'Calendar','new':'New event','event':e.name if e is defined else '', 'reports':'Reports','team':'Team settings','inbox':'Studio inbox','documents':'Documents','general_expenses':'General Expenses'} %}
+{% set titles={'dashboard':'Dashboard','calendar':'Calendar','new':'New event','event':e.name if e is defined else '', 'reports':'Reports','team':'Team settings','settings':'Settings','inbox':'Studio inbox','documents':'Documents','general_expenses':'General Expenses'} %}
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ titles[page] }} · Defected Studio</title><link rel="stylesheet" href="/static/style.css"><link rel="icon" href="/static/logo.png"></head>
 <body><aside class="sidebar"><a href="/" class="brand"><img src="/static/logo.png" alt="Defected Studio"></a><nav aria-label="Main navigation">
-{% for key,href,label,icon in [('dashboard','/','Dashboard','◫'),('calendar','/calendar','Calendar','▦'),('general_expenses','/general-expenses','General Expenses','↘'),('reports','/reports','Reports','▤'),('documents','/documents','Documents','▱'),('team','/team','Team settings','⚙')] %}
-{% if key!='team' or g.user.role=='Admin' %}<a href="{{ href }}" class="{{ 'active' if page==key or key=='calendar' and page in ('event','new') }}"><span aria-hidden="true">{{ icon }}</span>{{ label }}</a>{% endif %}{% endfor %}</nav>
+{% for key,href,label,icon in [('dashboard','/','Dashboard','◫'),('calendar','/calendar','Calendar','▦'),('general_expenses','/general-expenses','General Expenses','↘'),('reports','/reports','Reports','▤'),('documents','/documents','Documents','▱'),('team','/team','Team settings','⚙'),('settings','/settings','Settings','⚙')] %}
+{% if (key!='team' or g.user.role=='Admin') and (key!='settings' or g.user.role=='Manager' or g.user.role=='Admin' and page=='settings') %}<a href="{{ href }}" class="{{ 'active' if page==key or key=='calendar' and page in ('event','new') }}"><span aria-hidden="true">{{ icon }}</span>{{ label }}</a>{% endif %}{% endfor %}</nav>
 <div class="profile"><span class="avatar">{{ g.user.email[0]|upper }}</span><div><strong>{{ g.user.email.split('@')[0] }}</strong><small>{{ g.user.role }}</small></div><form action="/logout" method="post">{{ hidden() }}<button class="signout" aria-label="Sign out" title="Sign out">↪</button></form></div></aside>
 <main><header class="top"><span>Studio management <b>/</b> {{ titles[page] }}</span><span class="timezone">Cape Town · ZAR</span></header><div class="content">
 <div class="page-head {{ 'studio-hero' if page=='dashboard' }}"><div><h1>{{ titles[page] }}</h1>
@@ -126,10 +126,20 @@
 <section class="panel pad"><h2>Outstanding event alerts</h2>{% for event,reason in alerts %}<a class="alert" href="{{ url_for('event_page',eid=event.id) }}"><strong>{{ event.name }}</strong><small>{{ reason }} · {{ event.start|day }}</small></a>{% else %}<p class="empty">No outstanding event alerts.</p>{% endfor %}</section>
 <section class="panel pad"><h2>Sent</h2>{% for item in sent %}<div class="transaction inbox-item"><div><strong>{{ item.kind }} to {{ item.email }}</strong><p>{{ item.body }}</p>{% if item.due %}<small>Due {{ item.due|day }}</small>{% endif %}</div><span class="badge">{{ ('Read' if item.kind=='Message' else 'Complete') if item.done else 'Open' }}</span></div>{% else %}<p class="empty">Nothing sent yet.</p>{% endfor %}</section>
 
-{% elif page=='team' %}
+ {% elif page in ('team','settings') %}
+{% if page=='team' %}
+{% for kind,message in get_flashed_messages(with_categories=true) %}<p class="payment-feedback {{ kind }}" role="{{ 'alert' if kind=='error' else 'status' }}">{{ message }}</p>{% endfor %}
 <section class="panel pad"><h2>Invite a teammate</h2><p>Copy the invitation link and share it privately. It expires in three days.</p>
-<form method="post" class="filters">{{ hidden('invite') }}{{ input('email','Email address','','email',true) }}{{ select('role','Role',['Manager','Viewer']) }}<button class="primary">Create invitation</button></form>{% if link %}<label>Invitation link<input value="{{ link }}" readonly data-copy></label>{% endif %}</section>
-<section class="panel pad"><h2>Team access</h2>{% for user in users %}<div class="transaction"><strong>{{ user.email }}</strong>{% if user.role=='Admin' %}<span class="badge">Owner / Admin</span>{% else %}<form method="post" class="filters">{{ hidden('update') }}<input type="hidden" name="id" value="{{ user.id }}">{{ select('role','Role',['Manager','Viewer'],user.role) }}<label>Access<select name="active"><option value="1" {{ 'selected' if user.active }}>Active</option><option value="0" {{ 'selected' if not user.active }}>Disabled</option></select></label><button>Save</button></form>{% endif %}</div>{% endfor %}</section>
+<form method="post" class="filters">{{ hidden('invite') }}{{ input('email','Email address','','email',true) }}{{ select('role','Role',roles,'Manager') }}<button class="primary">Create invitation</button></form>{% if link %}<label>Invitation link<input value="{{ link }}" readonly data-copy></label>{% endif %}</section>
+<section class="panel pad" id="team-access"><h2>Team access</h2>
+{% for user in users %}<div class="transaction">
+{% if user.id==owner or user.id==g.user.id %}<strong>{{ user.email }}</strong><span class="badge">{{ 'Owner / Admin' if user.id==owner else 'Your account · Admin' }}</span>
+{% else %}<form method="post" class="filters">{{ hidden('update') }}<input type="hidden" name="id" value="{{ user.id }}">{{ input('email','Login email',user.email,'email',true) }}{{ select('role','Role',roles,user.role) }}
+<label>Access<select name="active"><option value="1" {{ 'selected' if user.active }}>Active</option><option value="0" {{ 'selected' if not user.active }}>Disabled</option></select></label><button>Save user</button></form>{% endif %}</div>{% endfor %}</section>
+{% if invites %}<section class="panel pad" id="pending-invites"><h2>Pending invitations</h2>
+{% for invitation in invites %}<div class="transaction"><div><strong>{{ invitation.email }}</strong><small>{{ invitation.role }} · Expires {{ invitation.expires|day }}</small></div>
+<form method="post">{{ hidden('revoke_invite') }}<input type="hidden" name="email" value="{{ invitation.email }}"><button>Revoke invitation</button></form></div>{% endfor %}</section>{% endif %}
+{% endif %}
 <section class="panel pad" id="expense-categories"><h2>Expense categories</h2>
 {% for kind,message in get_flashed_messages(with_categories=true) %}<p class="payment-feedback {{ kind }}" role="{{ 'alert' if kind=='error' else 'status' }}">{{ message }}</p>{% endfor %}
 <form method="post" class="filters">{{ hidden('category') }}<label>New category<input name="name" maxlength="80" required></label><button class="primary">Add category</button></form>

@@ -54,8 +54,8 @@ volume unless the host supplies a stable environment secret.
   the linked prediction and accepts the real total independently. Actual
   expenses can record Cash or EFT and payment notes. Overview and the event
   PDF include both fields. Existing
-  lump-sum entries still work. An owner can add, rename, delete, or restore expense categories in Team
-  Settings. Renames update predicted, actual, and general expenses. Deleted
+  lump-sum entries still work. Admins and Managers can add, rename, delete, or restore expense categories
+  in settings. Renames update predicted, actual, and general expenses. Deleted
   categories stay on existing records and in reporting filters without
   appearing on new expense forms.
   Quotes, receipts, invoices, and proof of payment can accompany either entry.
@@ -86,8 +86,13 @@ volume unless the host supplies a stable environment secret.
 
 ## Access and interface
 
-Owner accounts manage team invitations and access. Managers can edit studio
-records. Viewers have read access and can use the inbox. Files, documents,
+Admins can view the account list, invite users (including other Admins),
+edit login email, role, and access, and revoke pending invitations from Team
+Settings. The original owner and the acting Admin cannot be disabled or
+demoted through that screen. Managers have the same operational access and
+expense category settings, while user administration routes are Admin-only.
+Viewers have read access and can use the inbox. Team messaging retains a
+recipient picker separate from account administration. Files, documents,
 reports, and messages require sign-in, and messages are visible only to sender
 and recipient. Passwords are hashed. Forms use CSRF tokens, sign-in attempts
 are rate limited, and Railway uses HTTPS-only session cookies.

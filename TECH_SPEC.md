@@ -61,6 +61,18 @@ volume unless the host supplies a stable environment secret.
   Quotes, receipts, invoices, and proof of payment can accompany either entry.
   Completed events can be financially closed or reopened. Cloning copies event
   details and optionally predictions, with fresh transaction and attachment state.
+- Event Details supports append-only discussion notes, stamped with the author
+  and Cape Town date and time. Notes also appear on Overview. Cloning skips
+  discussion history and shift assignments.
+- Admins and Managers assign, edit, or remove staff shifts from Event Details.
+  Shifts have a staff member, start and end, and optional staff instructions.
+  Staff sign in at `/staff-login` with a privately issued four-letter code and
+  only see their own assigned shifts that have not ended. Cancelled and
+  completed events are excluded. Staff sign-in replaces the current browser
+  session, expires after 12 hours, and cannot access management pages. Codes
+  are generated randomly, stored as a keyed digest, and can be replaced or
+  revoked. Sign-in attempts are limited. Staff only see event names, shift
+  times and shift instructions, not management notes or finances.
 - Staff stores each person's name, position, and default hourly or once-off rate.
   Owners and Managers can maintain the directory. Selecting staff in a predicted
   event expense fills the current rate. Hourly expenses multiply by hours and

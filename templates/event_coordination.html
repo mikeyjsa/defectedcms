@@ -1,0 +1,34 @@
+<section class="panel pad" id="discussion-notes">
+<div class="section-head"><h2>Discussion notes</h2>{% if tab=='overview' and editable %}<a href="?tab=details#discussion-notes">Add a note →</a>{% endif %}</div>
+{% if tab=='details' and editable %}
+<form method="post" action="{{ url_for('event_page',eid=e.id,tab='details') }}">{{ hidden('append_note') }}
+<label>Update or discussion<textarea name="discussion" rows="3" maxlength="3000" required></textarea></label><button class="primary">Add note</button></form>
+{% endif %}
+{% for note in e.discussion_notes|default([])|reverse %}
+<div class="event-note"><small>{{ note.author }} · <time datetime="{{ note.created }}">{{ note.created|chat_time }}</time></small><p>{{ note.body }}</p></div>
+{% else %}<p class="empty">No discussion notes yet.</p>{% endfor %}
+</section>
+
+{% macro shift_form(shift={}) %}
+<form method="post" action="{{ url_for('event_page',eid=e.id,tab='details') }}">
+{{ hidden('save_shift') }}<input type="hidden" name="shift_id" value="{{ shift.id }}">
+<div class="fields"><label>Staff member<select name="staff_id" required><option value="">Choose staff</option>
+{% for person in staff_options %}<option value="{{ person.id }}" {{ 'selected' if person.id==shift.staff_id }}>{{ person.name }} · {{ person.position }}</option>{% endfor %}
+{% if shift and not shift.active %}<option value="{{ shift.staff_id }}" selected>{{ shift.name }} · Archived</option>{% endif %}</select></label>
+{{ input('shift_start','Shift starts',shift.starts or e.start,'datetime-local',true) }}
+{{ input('shift_end','Shift ends',shift.ends or e.end,'datetime-local',true) }}
+<label class="expense-description">Instructions for staff (optional)<textarea name="instructions" rows="2" maxlength="3000">{{ shift.instructions }}</textarea></label></div>
+<button class="primary">{{ 'Save shift' if shift else 'Assign shift' }}</button></form>
+{% endmacro %}
+<section class="panel pad" id="staff-shifts">
+<div class="section-head"><h2>Staff shifts</h2>{% if tab=='overview' and editable %}<a href="?tab=details#staff-shifts">Manage shifts →</a>{% endif %}</div>
+{% if tab=='details' and editable %}{% if staff_options %}
+<details class="primary-disclosure"><summary>＋ Assign staff shift</summary>{{ shift_form() }}</details>
+{% else %}<p><a href="{{ url_for('staff') }}">Add a staff member</a> before assigning a shift.</p>{% endif %}{% endif %}
+{% for shift in shifts %}<div class="transaction"><div><strong>{{ shift.name }} · {{ shift.position }}</strong>
+<small>{{ shift.starts|chat_time }} → {{ shift.ends|chat_time }}{% if not shift.active %} · Staff archived{% endif %}</small>
+{% if shift.instructions %}<p class="expense-note">{{ shift.instructions }}</p>{% endif %}</div>
+{% if tab=='details' and editable %}<details><summary>Edit shift</summary>{{ shift_form(shift) }}
+<form method="post" action="{{ url_for('event_page',eid=e.id,tab='details') }}" data-confirm="Remove this shift from the staff schedule?">{{ hidden('remove_shift') }}<input type="hidden" name="shift_id" value="{{ shift.id }}"><button class="negative">Remove shift</button></form></details>{% endif %}</div>
+{% else %}<p class="empty">No staff shifts assigned.</p>{% endfor %}
+</section>

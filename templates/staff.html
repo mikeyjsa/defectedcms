@@ -8,10 +8,15 @@
 </div><button class="primary">{{ 'Save changes' if person else 'Add staff member' }}</button></form>
 {% endmacro %}
 {% for kind,message in get_flashed_messages(with_categories=true) %}<p class="payment-feedback {{ kind }}" role="{{ 'alert' if kind=='error' else 'status' }}">{{ message }}</p>{% endfor %}
-<section class="panel pad"><h2>Staff rates</h2><p>Choose a staff member when adding a predicted event expense to use their saved rate.</p>
+{% if issued %}<section class="panel pad"><h2>Shift login code for {{ issued[0] }}</h2><p>Share this code privately with the staff member. It is displayed only here.</p><p><strong class="staff-code">{{ issued[1] }}</strong></p><a href="{{ url_for('staff_login') }}">Staff shift login →</a></section>{% endif %}
+<section class="panel pad"><div class="section-head"><h2>Staff rates</h2><a href="{{ url_for('staff_login') }}">Staff shift login →</a></div><p>Choose a staff member when adding a predicted event expense to use their saved rate.</p>
 {% if editable %}<details class="primary-disclosure"><summary>＋ Add staff member</summary>{{ staff_form() }}</details>{% endif %}
-{% for person in members %}<div class="transaction"><div><strong>{{ person.name }}</strong><small>{{ person.position }}{% if not person.active %} · Archived{% endif %}</small></div>
+{% for person in members %}<div class="transaction"><div><strong>{{ person.name }}</strong><small>{{ person.position }}{% if not person.active %} · Archived{% elif person.has_code %} · Shift login enabled{% endif %}</small></div>
 <strong>{{ person.rate|money }} {{ '/ hour' if person.rate_type=='Hourly' else 'once-off' }}</strong>
+{% if editable and person.active %}<details><summary>Shift login access</summary><div class="actions">
+<form method="post"{% if person.has_code %} data-confirm="Replace this staff member's existing code?"{% endif %}>{{ hidden('issue_code') }}<input type="hidden" name="staff_id" value="{{ person.id }}"><button>{{ 'Replace code' if person.has_code else 'Generate four-letter code' }}</button></form>
+{% if person.has_code %}<form method="post" data-confirm="Revoke this staff member's shift login?">{{ hidden('revoke_code') }}<input type="hidden" name="staff_id" value="{{ person.id }}"><button>Revoke login</button></form>{% endif %}
+</div></details>{% endif %}
 {% if editable %}<details><summary>Edit staff member</summary>{{ staff_form(person) }}
 <form method="post">{{ hidden('deactivate' if person.active else 'restore') }}<input type="hidden" name="staff_id" value="{{ person.id }}"><button>{{ 'Archive staff member' if person.active else 'Restore staff member' }}</button></form>
 </details>{% endif %}</div>

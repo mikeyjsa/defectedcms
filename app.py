@@ -1,11 +1,13 @@
 import calendar
 import csv
+import hmac
 import io
 import json
 import os
 import re
 import secrets
 import sqlite3
+import string
 from hashlib import sha256
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -71,6 +73,16 @@ def db():
             id INTEGER PRIMARY KEY, name TEXT NOT NULL, position TEXT NOT NULL,
             rate_type TEXT NOT NULL, rate INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1
         );
+        CREATE TABLE IF NOT EXISTS staff_codes(
+            staff_id INTEGER PRIMARY KEY REFERENCES staff(id), digest TEXT NOT NULL UNIQUE
+        );
+        CREATE TABLE IF NOT EXISTS staff_shifts(
+            id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events(id),
+            staff_id INTEGER NOT NULL REFERENCES staff(id),
+            starts TEXT NOT NULL, ends TEXT NOT NULL, instructions TEXT NOT NULL,
+            UNIQUE (event_id,staff_id,starts,ends)
+        );
+        CREATE INDEX IF NOT EXISTS staff_shifts_person ON staff_shifts(staff_id,ends);
         CREATE TABLE IF NOT EXISTS general_expenses(
             id INTEGER PRIMARY KEY, paid_on TEXT NOT NULL, title TEXT NOT NULL,
             category TEXT NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL,
@@ -106,8 +118,12 @@ def close(_):
     if connection is not None:
         connection.close()
 
+def studio_now():
+    return datetime.now(ZoneInfo('Africa/Johannesburg'))
+
+
 def today():
-    return datetime.now(ZoneInfo('Africa/Johannesburg')).date()
+    return studio_now().date()
 
 @app.before_request
 def guard():
@@ -117,6 +133,9 @@ def guard():
     if request.method == 'POST':
         if not secrets.compare_digest(request.form.get('csrf', ''), session['csrf']):
             abort(400, 'Invalid form token. Reload the page and try again.')
+    g.user = None
+    if request.endpoint in ('staff_login','staff_schedule','staff_logout'):
+        return
     g.user = db().execute('SELECT * FROM users WHERE id=? AND active=1', (session.get('uid'),)).fetchone()
     if not g.user and request.endpoint not in ('login', 'join'):
         return redirect(url_for('login'))
@@ -128,7 +147,7 @@ def finance_form_error(error):
     tab = request.args.get('tab')
     standalone = request.endpoint in ('general_expenses','staff')
     if request.method != 'POST' or (not standalone and
-       (request.endpoint != 'event_page' or tab not in ('expense','income','budget'))):
+       (request.endpoint != 'event_page' or tab not in ('expense','income','budget','details'))):
         return error
     message = error.description
     if error.code == 413:
@@ -467,9 +486,10 @@ def event_by_id(event_id):
 @app.route('/staff', methods=['GET','POST'])
 def staff():
     con = db()
+    issued = None
     if request.method == 'POST':
         ensure_editor()
-        action = choice('action', ['save','deactivate','restore'])
+        action = choice('action', ['save','deactivate','restore','issue_code','revoke_code'])
         staff_id = field('staff_id')
         with con:
             con.execute('BEGIN IMMEDIATE')
@@ -486,14 +506,99 @@ def staff():
                 else:
                     con.execute('INSERT INTO staff(name,position,rate_type,rate) VALUES (?,?,?,?)',values)
                 flash('Staff member saved.', 'success')
+            elif action == 'issue_code' and staff_id:
+                member = con.execute('SELECT id,name FROM staff WHERE id=? AND active=1',(staff_id,)).fetchone()
+                if not member:
+                    abort(400, 'Restore this staff member before generating a code.')
+                code = new_staff_code(con, member['id'])
+                issued = (member['name'],code)
+            elif action == 'revoke_code' and staff_id:
+                con.execute('DELETE FROM staff_codes WHERE staff_id=?',(staff_id,))
+                flash('Staff login revoked.', 'success')
             elif staff_id:
+                if action == 'deactivate':
+                    con.execute('DELETE FROM staff_codes WHERE staff_id=?',(staff_id,))
                 con.execute('UPDATE staff SET active=? WHERE id=?',(int(action=='restore'),staff_id))
                 flash('Staff member restored.' if action=='restore' else 'Staff member archived.', 'success')
             else:
                 abort(400, 'Select a staff member first.')
-        return redirect(url_for('staff'), code=303)
-    members = con.execute('SELECT * FROM staff ORDER BY active DESC, name COLLATE NOCASE, id').fetchall()
-    return render_template('main.html', page='staff', members=members, rate_types=staff_rate_types)
+        if issued is None:
+            return redirect(url_for('staff'), code=303)
+    members = con.execute('''SELECT staff.*, staff_codes.staff_id IS NOT NULL AS has_code
+                             FROM staff LEFT JOIN staff_codes ON staff.id=staff_codes.staff_id
+                             ORDER BY active DESC, name COLLATE NOCASE, id''').fetchall()
+    return render_template('main.html', page='staff', members=members, rate_types=staff_rate_types, issued=issued)
+
+
+def staff_code_digest(code):
+    key = app.secret_key
+    return hmac.new(key.encode() if isinstance(key,str) else key, b'staff-login:'+code.encode(), 'sha256').hexdigest()
+
+
+def new_staff_code(con, staff_id):
+    for _ in range(32):
+        code = ''.join(secrets.choice(string.ascii_uppercase) for _ in range(4))
+        digest = staff_code_digest(code)
+        if not con.execute('SELECT 1 FROM staff_codes WHERE digest=?',(digest,)).fetchone():
+            con.execute('INSERT OR REPLACE INTO staff_codes(staff_id,digest) VALUES (?,?)',(staff_id,digest))
+            return code
+    abort(409, 'Could not find an unused code. Please retry.')
+
+
+@app.route('/staff-login', methods=['GET','POST'])
+def staff_login():
+    if request.method == 'GET':
+        return render_template('staff_portal.html')
+    code = request.form.get('code','').strip().upper()
+    con = db()
+    stamp = int(studio_now().timestamp())
+    cutoff = stamp - 900
+    keys = ('staff:ip:'+(request.remote_addr or 'unknown'), 'staff:global')
+    with con:
+        con.execute('BEGIN IMMEDIATE')
+        con.execute('DELETE FROM login_attempts WHERE at<=?',(cutoff,))
+        for key, limit in zip(keys,(12,40)):
+            attempts = con.execute('SELECT COUNT(*) FROM login_attempts WHERE source=? AND at>?',
+                                   (key,cutoff)).fetchone()[0]
+            if attempts >= limit:
+                return render_template('staff_portal.html', error='Too many attempts. Try again in 15 minutes.'), 429
+        digest = staff_code_digest(code) if re.fullmatch(r'[A-Z]{4}',code) else ''
+        member = con.execute('''SELECT staff.id FROM staff_codes JOIN staff ON staff.id=staff_codes.staff_id
+                                WHERE digest=? AND active=1''',(digest,)).fetchone()
+        if not member:
+            con.executemany('INSERT INTO login_attempts(source,at) VALUES (?,?)',[(key,stamp) for key in keys])
+            return render_template('staff_portal.html', error='That code was not recognised.'), 401
+    session.clear()
+    session['staff_access'] = [member['id'],digest,stamp+43200]
+    return redirect(url_for('staff_schedule'), code=303)
+
+
+@app.get('/my-shifts')
+def staff_schedule():
+    access = session.get('staff_access')
+    member = None
+    if access and access[2]>int(studio_now().timestamp()):
+        member = db().execute('''SELECT staff.id,name,position FROM staff JOIN staff_codes ON staff.id=staff_codes.staff_id
+                                 WHERE staff.id=? AND digest=? AND active=1''',access[:2]).fetchone()
+    if not member:
+        session.pop('staff_access',None)
+        return redirect(url_for('staff_login'))
+    rows = db().execute('''SELECT starts,ends,instructions,events.data FROM staff_shifts
+                           JOIN events ON events.id=staff_shifts.event_id
+                           WHERE staff_id=? AND ends>? ORDER BY starts''',
+                        (member['id'],studio_now().replace(tzinfo=None).isoformat(timespec='minutes'))).fetchall()
+    upcoming = []
+    for row in rows:
+        event = json.loads(row['data'])
+        if event['status'] not in ('Cancelled','Completed'):
+            upcoming.append(dict(name=event['name'],starts=row['starts'],ends=row['ends'],instructions=row['instructions']))
+    return render_template('staff_portal.html', member=member, upcoming=upcoming)
+
+
+@app.post('/staff-logout')
+def staff_logout():
+    session.pop('staff_access',None)
+    return redirect(url_for('staff_login'), code=303)
 
 
 def staff_snapshot(existing):
@@ -698,6 +803,36 @@ def attachment(fid):
     response.headers['Cache-Control'] = 'private, no-store'
     return response
 
+def update_shift(con, eid, action):
+    shift_id = field('shift_id')
+    previous = None
+    if shift_id:
+        previous = con.execute('SELECT * FROM staff_shifts WHERE id=? AND event_id=?',(shift_id,eid)).fetchone()
+        if not previous:
+            abort(404)
+    if action == 'remove_shift':
+        if not previous:
+            abort(404)
+        con.execute('DELETE FROM staff_shifts WHERE id=?',(shift_id,))
+        return
+    staff_id = field('staff_id',True)
+    person = con.execute('SELECT active FROM staff WHERE id=?',(staff_id,)).fetchone()
+    if not person or (not person['active'] and not (previous and str(previous['staff_id'])==staff_id)):
+        abort(400, 'Choose an active staff member.')
+    starts, ends = iso('shift_start',True), iso('shift_end',True)
+    if any(datetime.fromisoformat(value).tzinfo for value in (starts,ends)) or starts >= ends:
+        abort(400, 'Enter Cape Town shift times with an end after the start.')
+    values = (staff_id, starts, ends, field('instructions'))
+    try:
+        if previous:
+            con.execute('UPDATE staff_shifts SET staff_id=?,starts=?,ends=?,instructions=? WHERE id=?',(*values,shift_id))
+        else:
+            con.execute('INSERT INTO staff_shifts(staff_id,starts,ends,instructions,event_id) VALUES (?,?,?,?,?)',
+                        (*values,eid))
+    except sqlite3.IntegrityError:
+        abort(409, 'This staff member already has that exact shift on this event.')
+
+
 @app.route('/events/<int:eid>', methods=['GET','POST'])
 def event_page(eid):
     con = db()
@@ -715,7 +850,7 @@ def event_page(eid):
                             start=(datetime.fromisoformat(e['start'])+delta).isoformat(timespec='minutes'),
                             end=(datetime.fromisoformat(e['end'])+delta).isoformat(timespec='minutes'),
                             entries=[dict(r, file=None) for r in e['entries'] if r['kind'].startswith('forecast_')] if request.form.get('budget') else [],
-                            documents=[], image=None)
+                            documents=[], image=None, discussion_notes=[])
                 return redirect(url_for('event_page', eid=create_event(copy)))
             if action == 'close':
                 if e['status'] != 'Completed':
@@ -727,6 +862,11 @@ def event_page(eid):
                     abort(400, 'Reopen finances before changing status.')
                 e.update(details)
                 update_event_image(e)
+            elif action == 'append_note':
+                e.setdefault('discussion_notes',[]).append(dict(body=field('discussion',True),
+                    author=g.user['email'], created=studio_now().isoformat(timespec='seconds')))
+            elif action in ('save_shift','remove_shift'):
+                update_shift(con,eid,action)
             elif action == 'expense_paid':
                 if e['closed']:
                     abort(409, 'Reopen finances before editing entries.')
@@ -813,6 +953,12 @@ def event_page(eid):
                 abort(400)
             store_event(e)
             audit(eid, action)
+        if action == 'append_note':
+            flash('Event note added.','success')
+            return redirect(url_for('event_page',eid=eid,tab='details',_anchor='discussion-notes'), code=303)
+        if action in ('save_shift','remove_shift'):
+            flash('Shift saved.' if action=='save_shift' else 'Shift removed.','success')
+            return redirect(url_for('event_page',eid=eid,tab='details',_anchor='staff-shifts'), code=303)
         if tab == 'income':
             flash('Income entry saved.' if not action.endswith('removed') else 'Income entry removed.', 'success')
         return redirect(url_for('event_page', eid=eid, tab=tab))
@@ -820,7 +966,10 @@ def event_page(eid):
     files = {r['id']:r['name'] for r in con.execute('SELECT id,name FROM files WHERE event=?',(eid,))}
     history = con.execute('SELECT * FROM audit WHERE event=? ORDER BY rowid DESC',(eid,)).fetchall()
     predictions = {r['id']: r for r in e['entries'] if r['kind'].startswith('forecast_')}
-    return render_template('main.html', page='event', e=e, tab=tab, t=totals(e), files=files, history=history,
+    shifts = con.execute('''SELECT staff_shifts.*,name,position,active FROM staff_shifts JOIN staff ON staff.id=staff_id
+                            WHERE event_id=? ORDER BY starts,staff_shifts.id''',
+                         (eid,)).fetchall() if tab in ('details','overview') else []
+    return render_template('main.html', page='event', shifts=shifts, e=e, tab=tab, t=totals(e), files=files, history=history,
                            predictions=predictions, paired_lines=overview_lines(e['entries'], predictions),
                            staff_options=con.execute('SELECT * FROM staff WHERE active=1 ORDER BY name COLLATE NOCASE').fetchall())
 

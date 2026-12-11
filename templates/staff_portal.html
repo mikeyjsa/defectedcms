@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ 'My shifts' if member else 'Staff shift login' }} · Defected Studio</title><link rel="stylesheet" href="/static/style.css"></head>
+<body class="staff-portal">
+<header><img src="/static/logo.png" alt="Defected Studio">
+{% if member %}<form method="post" action="{{ url_for('staff_logout') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button>Sign out</button></form>{% endif %}</header>
+<div class="staff-portal-content">
+{% if member %}
+<h1>My shifts</h1><p>{{ member.name }} · {{ member.position }} · Cape Town time</p>
+<section class="panel pad"><h2>Upcoming shifts</h2>
+{% for shift in upcoming %}<article class="transaction"><div><h3>{{ shift.name }}</h3><p><time datetime="{{ shift.starts }}">{{ shift.starts|chat_time }}</time> → <time datetime="{{ shift.ends }}">{{ shift.ends|chat_time }}</time></p>
+{% if shift.instructions %}<p class="expense-note">{{ shift.instructions }}</p>{% endif %}</div></article>
+{% else %}<p class="empty">You have no upcoming shifts.</p>{% endfor %}</section>
+{% else %}
+<h1>Staff shift login</h1><p>Enter the four-letter code given to you by your venue manager.</p>
+{% if error %}<p class="payment-feedback error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" class="panel pad"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label>Four-letter code<input class="staff-code" type="password" name="code" pattern="[A-Za-z]{4}" maxlength="4" autocapitalize="characters" spellcheck="false" required></label>
+<button class="primary">See my shifts</button></form><p><a href="{{ url_for('login') }}">Management login →</a></p>
+{% endif %}
+</div></body></html>

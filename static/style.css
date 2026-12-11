@@ -87,3 +87,6 @@ label{display:grid;gap:6px;font-size:13px;font-weight:650;min-width:0}input,sele
 @media(max-width:420px){.expense-item-head{grid-template-columns:minmax(0,1fr)}}
 
 .overview-line-items td:nth-child(2),.overview-line-items td:nth-child(3){white-space:nowrap;font-variant-numeric:tabular-nums}.overview-payment+.overview-payment{border-top:1px solid var(--line);margin-top:7px;padding-top:5px}
+.event-note{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}.event-note p{white-space:pre-wrap;overflow-wrap:anywhere}
+.staff-code{font-family:monospace;font-size:1.25rem;letter-spacing:.2em}.staff-portal header{display:flex;justify-content:space-between;align-items:center;padding:14px clamp(14px,4vw,35px);background:var(--ink)}
+.staff-portal header img{width:155px}.staff-portal-content{width:min(100% - 28px,680px);margin:30px auto}.staff-portal-content>p{margin:8px 0 16px}.staff-portal .transaction h3{margin:0 0 5px}

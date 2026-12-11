@@ -78,10 +78,13 @@
 {% elif page=='event' %}
 <nav class="tabs" aria-label="Event sections">{% for key,label in [('overview','Overview'),('income','Income'),('expense','Expenses'),('details','Details'),('files','Files')] %}<a class="{{ 'selected' if tab==key }}" {% if tab==key %}aria-current="page"{% endif %} href="?tab={{ key }}">{{ label }}</a>{% endfor %}</nav>
 {% if tab=='overview' %}{% include 'event_overview.html' %}
-{% elif tab=='details' %}<section class="panel pad">
+{% elif tab=='details' %}
+{% for kind,message in get_flashed_messages(with_categories=true) %}<p class="payment-feedback {{ kind }}" role="{{ 'alert' if kind=='error' else 'status' }}">{{ message }}</p>{% endfor %}
+<section class="panel pad">
 {% if e.image %}<img class="event-image" src="{{ url_for('event_image',eid=e.id) }}" alt="Image for {{ e.name }}">{% endif %}
 {% if editable %}<form method="post" enctype="multipart/form-data">{{ hidden('details') }}{{ details(e) }}<button class="primary">Save details</button></form>
 {% else %}<dl class="fields">{% for label,key in [('Starts','start'),('Ends','end'),('Client','client'),('Expected crowd','expected'),('Actual attendance','attendance'),('Music style','music'),('Social media','social'),('Notes','notes')] %}<div><dt>{{ label }}</dt><dd>{{ e[key] or '—' }}</dd></div>{% endfor %}</dl>{% endif %}</section>
+{% include 'event_coordination.html' %}
 {% if editable %}<section class="panel pad"><h2>Event actions</h2><details><summary>Clone event</summary><form method="post">{{ hidden('clone') }}{{ input('date','New start date',today,'date',true) }}<label class="checkbox"><input type="checkbox" name="budget" checked> Copy budget</label><button>Clone as draft</button></form></details>
 {% if e.status=='Completed' %}<form method="post">{{ hidden('close') }}<button>{{ 'Reopen finances' if e.closed else 'Mark finances closed' }}</button></form>{% endif %}</section>{% endif %}
 {% elif tab=='expense' %}{% include 'event_expenses.html' %}

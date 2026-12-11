@@ -63,9 +63,14 @@ volume unless the host supplies a stable environment secret.
   details and optionally predictions, with fresh transaction and attachment state.
 - Event Details supports append-only discussion notes, stamped with the author
   and Cape Town date and time. Notes also appear on Overview. Cloning skips
-  discussion history and shift assignments.
+  discussion history and manually assigned shifts.
 - Admins and Managers assign, edit, or remove staff shifts from Event Details.
   Shifts have a staff member, start and end, and optional staff instructions.
+  A predicted staff expense automatically schedules the staff member for the
+  event's start and end. Event time changes update the automatic shift.
+  Multiple predictions for one person produce one shift per event. A manual
+  shift overrides the automatic hours. Copied staffing predictions on a
+  cloned event calculate shifts from the new event dates.
   Staff sign in at `/staff-login` with a privately issued four-letter code and
   only see their own assigned shifts that have not ended. Cancelled and
   completed events are excluded. Staff sign-in replaces the current browser

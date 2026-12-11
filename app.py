@@ -578,20 +578,22 @@ def staff_schedule():
     access = session.get('staff_access')
     member = None
     if access and access[2]>int(studio_now().timestamp()):
-        member = db().execute('''SELECT staff.id,name,position FROM staff JOIN staff_codes ON staff.id=staff_codes.staff_id
+        member = db().execute('''SELECT staff.id,name,position,active FROM staff JOIN staff_codes ON staff.id=staff_codes.staff_id
                                  WHERE staff.id=? AND digest=? AND active=1''',access[:2]).fetchone()
     if not member:
         session.pop('staff_access',None)
         return redirect(url_for('staff_login'))
-    rows = db().execute('''SELECT starts,ends,instructions,events.data FROM staff_shifts
-                           JOIN events ON events.id=staff_shifts.event_id
-                           WHERE staff_id=? AND ends>? ORDER BY starts''',
-                        (member['id'],studio_now().replace(tzinfo=None).isoformat(timespec='minutes'))).fetchall()
-    upcoming = []
-    for row in rows:
-        event = json.loads(row['data'])
-        if event['status'] not in ('Cancelled','Completed'):
-            upcoming.append(dict(name=event['name'],starts=row['starts'],ends=row['ends'],instructions=row['instructions']))
+    manual = {}
+    for row in db().execute('SELECT * FROM staff_shifts WHERE staff_id=?',(member['id'],)):
+        manual.setdefault(row['event_id'], []).append(dict(row))
+    people = {member['id']: member}
+    now = studio_now().replace(tzinfo=None).isoformat(timespec='minutes')
+    upcoming = [
+        dict(shift, name=event['name'])
+        for event in load_events() if event['status'] not in ('Cancelled','Completed')
+        for shift in event_shifts(event, manual.get(event['id'],[]), people) if shift['ends'] > now
+    ]
+    upcoming.sort(key=lambda shift: shift['starts'])
     return render_template('staff_portal.html', member=member, upcoming=upcoming)
 
 
@@ -803,6 +805,24 @@ def attachment(fid):
     response.headers['Cache-Control'] = 'private, no-store'
     return response
 
+def event_shifts(event, manual, people):
+    shifts = list(manual)
+    assigned = {shift['staff_id'] for shift in shifts}
+    for entry in event['entries']:
+        person = entry.get('staff')
+        if entry['kind'] != 'forecast_expense' or not person:
+            continue
+        staff_id = person['id']
+        if staff_id in assigned or staff_id not in people:
+            continue
+        current = people[staff_id]
+        shifts.append(dict(staff_id=staff_id, name=current['name'], position=current['position'],
+                           active=current['active'], starts=event['start'], ends=event['end'],
+                           instructions='', uses_event_hours=True))
+        assigned.add(staff_id)
+    return sorted(shifts, key=lambda shift: shift['starts'])
+
+
 def update_shift(con, eid, action):
     shift_id = field('shift_id')
     previous = None
@@ -966,12 +986,15 @@ def event_page(eid):
     files = {r['id']:r['name'] for r in con.execute('SELECT id,name FROM files WHERE event=?',(eid,))}
     history = con.execute('SELECT * FROM audit WHERE event=? ORDER BY rowid DESC',(eid,)).fetchall()
     predictions = {r['id']: r for r in e['entries'] if r['kind'].startswith('forecast_')}
-    shifts = con.execute('''SELECT staff_shifts.*,name,position,active FROM staff_shifts JOIN staff ON staff.id=staff_id
-                            WHERE event_id=? ORDER BY starts,staff_shifts.id''',
-                         (eid,)).fetchall() if tab in ('details','overview') else []
+    people = {row['id']:row for row in con.execute('SELECT * FROM staff ORDER BY name COLLATE NOCASE')}
+    shifts = []
+    if tab in ('details','overview'):
+        manual = con.execute('''SELECT staff_shifts.*,name,position,active FROM staff_shifts JOIN staff ON staff.id=staff_id
+                                WHERE event_id=? ORDER BY starts,staff_shifts.id''',(eid,)).fetchall()
+        shifts = event_shifts(e, manual, people)
     return render_template('main.html', page='event', shifts=shifts, e=e, tab=tab, t=totals(e), files=files, history=history,
                            predictions=predictions, paired_lines=overview_lines(e['entries'], predictions),
-                           staff_options=con.execute('SELECT * FROM staff WHERE active=1 ORDER BY name COLLATE NOCASE').fetchall())
+                           staff_options=[row for row in people.values() if row['active']])
 
 @app.get('/documents/<int:fid>/view')
 def view_document(fid):
